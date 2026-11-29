@@ -4,9 +4,10 @@ import { revalidatePath, updateTag } from "next/cache";
 import { z } from "zod";
 import { MOA_CACHE_TAG } from "@/lib/moa/public";
 import { normalizeSlug, slugProblem } from "@/lib/moa/slug";
+import { checkLinksOfPage } from "@/lib/moa/link-check";
 import { isShopCode, refreshProductStatuses, type ProductRef } from "@/lib/moa/stock";
 import { DEFAULT_THEME, themeSchema } from "@/lib/moa/theme";
-import { blockDataSchema, socialItemSchema, type MoaBlockKind } from "@/lib/moa/types";
+import { BLOCK_KIND_LABEL, blockDataSchema, socialItemSchema, type MoaBlockKind } from "@/lib/moa/types";
 import { parseProductUrl } from "@/lib/products/landing-check";
 import { fetchLandingProduct, ShopApiError } from "@/lib/products/shop-api";
 import { SHOPS, SHOP_CODES, type ShopCode } from "@/lib/products/shops";
@@ -44,10 +45,66 @@ function fail(err: unknown): { ok: false; error: string } {
 }
 
 /** 바뀐 내용을 공개 페이지 · 관리 화면에 바로 반영 */
-function refreshViews(pageId?: string) {
+function refreshViews(...pageIds: string[]) {
   updateTag(MOA_CACHE_TAG);
   revalidatePath("/moa");
-  if (pageId) revalidatePath(`/moa/${pageId}`);
+  for (const id of new Set(pageIds)) revalidatePath(`/moa/${id}`);
+}
+
+// ---------------------------------------------------------------------
+// 변경 이력 (0064) — 바꾸기 직전 상태를 남긴다. 되돌리기는 그 상태로 돌아간다.
+// 주소(slug)와 공개 상태는 되돌리지 않는다(옛 주소 연결 · 공개 여부는 따로 정하는 일이라).
+// ---------------------------------------------------------------------
+
+const PAGE_RESTORE_FIELDS = ["title", "bio", "avatar_url", "theme", "hide_sold_out", "auto_limit"] as const;
+
+interface Snapshot {
+  page: Partial<Database["public"]["Tables"]["moa_pages"]["Row"]>;
+  blocks: Database["public"]["Tables"]["moa_blocks"]["Row"][];
+}
+
+async function takeSnapshot(service: Service, pageId: string): Promise<Snapshot> {
+  const [{ data: page }, { data: blocks }] = await Promise.all([
+    service.from("moa_pages").select(PAGE_RESTORE_FIELDS.join(", ")).eq("id", pageId).single(),
+    service.from("moa_blocks").select("*").eq("page_id", pageId).is("deleted_at", null),
+  ]);
+  return { page: (page ?? {}) as Snapshot["page"], blocks: blocks ?? [] };
+}
+
+/** 바꾸기 전에 부른다. 이력 저장이 실패해도 원래 작업은 막지 않는다. */
+async function recordHistory(service: Service, auth: Auth, pageIds: string[], action: string, summary: string) {
+  for (const pageId of new Set(pageIds)) {
+    try {
+      const snapshot = await takeSnapshot(service, pageId);
+      const { error } = await service.from("moa_history").insert({
+        page_id: pageId,
+        organization_id: auth.organizationId,
+        actor: auth.userId,
+        action,
+        summary: summary.slice(0, 200),
+        snapshot: snapshot as unknown as Json,
+      });
+      if (error) console.error("[moa] 변경 이력 저장 실패:", error.message);
+    } catch (err) {
+      console.error("[moa] 변경 이력 저장 실패:", err);
+    }
+  }
+}
+
+/** 공통 블록이면 같은 묶음의 모든 블록(지우지 않은 것), 아니면 그 블록 하나 */
+async function sharedGroup(service: Service, block: Database["public"]["Tables"]["moa_blocks"]["Row"]) {
+  if (!block.shared_key) return [block];
+  const { data } = await service
+    .from("moa_blocks")
+    .select("*")
+    .eq("shared_key", block.shared_key)
+    .eq("organization_id", block.organization_id)
+    .is("deleted_at", null);
+  return data && data.length > 0 ? data : [block];
+}
+
+function blockLabel(b: { kind: string; title: string; shop_product_id: number | null }): string {
+  return b.title || (b.shop_product_id ? `상품 ${b.shop_product_id}` : BLOCK_KIND_LABEL[b.kind as MoaBlockKind]);
 }
 
 async function ownPage(service: Service, auth: Auth, pageId: string) {
@@ -189,6 +246,7 @@ export async function updatePageSettings(input: z.input<typeof pageSettingsSchem
       if (problem) return { ok: false, error: problem };
       if (await slugTaken(service, slug, page.id)) return { ok: false, error: "이미 쓰고 있는 주소예요." };
     }
+    await recordHistory(service, auth, [page.id], "SETTINGS", "프로필 · 설정 저장");
     const { error } = await service
       .from("moa_pages")
       .update({
@@ -220,6 +278,7 @@ export async function updateTheme(input: { pageId: string; theme: unknown }): Pr
   try {
     const service = createServiceClient();
     const page = await ownPage(service, auth, input.pageId);
+    await recordHistory(service, auth, [page.id], "THEME", "디자인 저장");
     const { error } = await service.from("moa_pages").update({ theme: theme.data as unknown as Json }).eq("id", page.id);
     if (error) return { ok: false, error: `저장하지 못했어요: ${error.message}` };
     refreshViews(page.id);
@@ -237,6 +296,7 @@ export async function updateAvatar(input: { pageId: string; url: string | null }
   try {
     const service = createServiceClient();
     const page = await ownPage(service, auth, input.pageId);
+    await recordHistory(service, auth, [page.id], "AVATAR", input.url ? "프로필 사진 바꿈" : "프로필 사진 지움");
     const { error } = await service.from("moa_pages").update({ avatar_url: input.url }).eq("id", page.id);
     if (error) return { ok: false, error: `저장하지 못했어요: ${error.message}` };
     refreshViews(page.id);
@@ -295,6 +355,9 @@ const blockFieldsSchema = z.object({
   inAutoSection: z.boolean().default(false),
   pinned: z.boolean().default(false),
   data: blockDataSchema.default({}),
+  // 품절일 때 대신 보여 줄 상품 (상품 카드만, 0064)
+  altShop: z.enum(SHOP_CODES as [ShopCode, ...ShopCode[]]).nullable().default(null),
+  altProductId: z.number().int().positive().nullable().default(null),
 });
 export type BlockFieldsInput = z.input<typeof blockFieldsSchema>;
 
@@ -308,6 +371,7 @@ function blockColumns(kind: MoaBlockKind, f: z.output<typeof blockFieldsSchema>)
   switch (kind) {
     case "PRODUCT":
       if (!f.shop || !f.productId) return { error: "상품을 골라 주세요." };
+      if (f.altShop === f.shop && f.altProductId === f.productId) return { error: "대체 상품은 원래 상품과 달라야 해요." };
       break;
     case "LINK":
       if (!url) return { error: "링크 주소를 넣어 주세요." };
@@ -345,15 +409,45 @@ function blockColumns(kind: MoaBlockKind, f: z.output<typeof blockFieldsSchema>)
     in_auto_section: kind === "PRODUCT" ? f.inAutoSection : false,
     pinned: kind === "PRODUCT" && f.inAutoSection ? f.pinned : false,
     data: data as Json,
+    alt_shop_code: kind === "PRODUCT" && f.altShop && f.altProductId ? f.altShop : null,
+    alt_shop_product_id: kind === "PRODUCT" && f.altShop && f.altProductId ? f.altProductId : null,
+    // 주소가 바뀌면 깨진 링크 점검을 다시 받게 비운다
+    link_status: null,
+    link_error: null,
+    link_checked_at: null,
   };
 }
 
-async function checkProductSoon(service: Service, shop: string | null | undefined, id: number | null | undefined) {
-  if (!isShopCode(shop) || !id) return;
-  await refreshProductStatuses(service, [{ shop, id }], Date.now() + 10_000).catch((err) => console.error("[moa] 상품 조회 실패:", err));
+/** 상품 · 대체 상품을 바로 조회해 미리보기에 이름 · 사진이 보이게 한다 */
+async function checkProductSoon(service: Service, refs: { shop: string | null | undefined; id: number | null | undefined }[]) {
+  const ok: ProductRef[] = [];
+  for (const r of refs) if (isShopCode(r.shop) && r.id) ok.push({ shop: r.shop, id: r.id });
+  if (ok.length === 0) return;
+  await refreshProductStatuses(service, ok, Date.now() + 10_000).catch((err) => console.error("[moa] 상품 조회 실패:", err));
 }
 
-export async function addBlock(input: { pageId: string; kind: MoaBlockKind; fields: BlockFieldsInput }): Promise<ActionResult<{ blockId: string }>> {
+async function nextPosition(service: Service, pageId: string): Promise<number> {
+  const { data: last } = await service
+    .from("moa_blocks")
+    .select("position")
+    .eq("page_id", pageId)
+    .is("deleted_at", null)
+    .order("position", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  return (last?.position ?? 0) + 10;
+}
+
+/**
+ * 블록 추가. alsoPageIds를 주면 다른 페이지에도 같은 블록을 넣고 공통 블록으로 묶는다(0064) —
+ * 이후 고치기 · 켜기/끄기가 묶음 전체에 적용된다. 최근 소개한 상품 구역 카드는 페이지마다 따로라 묶지 않는다.
+ */
+export async function addBlock(input: {
+  pageId: string;
+  kind: MoaBlockKind;
+  fields: BlockFieldsInput;
+  alsoPageIds?: string[];
+}): Promise<ActionResult<{ blockId: string; pages: number }>> {
   const auth = await authorize();
   if ("error" in auth) return { ok: false, error: auth.error };
   if (!uuid.safeParse(input.pageId).success || input.kind === "AUTO_SECTION") return { ok: false, error: "블록 종류를 확인해 주세요." };
@@ -361,9 +455,40 @@ export async function addBlock(input: { pageId: string; kind: MoaBlockKind; fiel
   if (!fields.success) return { ok: false, error: fields.error.issues[0]?.message ?? "입력을 확인해 주세요." };
   const cols = blockColumns(input.kind, fields.data);
   if ("error" in cols) return { ok: false, error: cols.error as string };
+  const also = z.array(uuid).max(50).safeParse(input.alsoPageIds ?? []);
+  if (!also.success) return { ok: false, error: "같이 넣을 페이지를 다시 골라 주세요." };
   try {
     const service = createServiceClient();
     const page = await ownPage(service, auth, input.pageId);
+    const others = cols.in_auto_section ? [] : [...new Set(also.data)].filter((id) => id !== page.id);
+    if (others.length > 0) {
+      const targets = [page, ...(await Promise.all(others.map((id) => ownPage(service, auth, id))))];
+      await recordHistory(service, auth, targets.map((t) => t.id), "BLOCK_ADD", `${BLOCK_KIND_LABEL[input.kind]} 추가(공통 블록)`);
+      const sharedKey = crypto.randomUUID();
+      let firstId = "";
+      for (const t of targets) {
+        const { data: block, error } = await service
+          .from("moa_blocks")
+          .insert({
+            page_id: t.id,
+            organization_id: auth.organizationId,
+            kind: input.kind,
+            position: await nextPosition(service, t.id),
+            shared_key: sharedKey,
+            ...cols,
+          })
+          .select("id")
+          .single();
+        if (error || !block) return { ok: false, error: `${t.title || t.slug} 페이지에 추가하지 못했어요: ${error?.message ?? ""}` };
+        if (t.id === page.id) firstId = block.id;
+      }
+      await checkProductSoon(service, [
+        { shop: cols.shop_code, id: cols.shop_product_id },
+        { shop: cols.alt_shop_code, id: cols.alt_shop_product_id },
+      ]);
+      refreshViews(...targets.map((t) => t.id));
+      return { ok: true, blockId: firstId, pages: targets.length };
+    }
 
     // 자동 구역의 같은 상품은 하나만 — 이미 있으면 맨 위로 올리고 켠다
     if (input.kind === "PRODUCT" && cols.in_auto_section) {
@@ -377,41 +502,52 @@ export async function addBlock(input: { pageId: string; kind: MoaBlockKind; fiel
         .is("deleted_at", null)
         .maybeSingle();
       if (dup) {
+        await recordHistory(service, auth, [page.id], "BLOCK_ADD", "최근 소개한 상품 맨 위로");
         await service.from("moa_blocks").update({ surfaced_at: new Date().toISOString(), enabled: true }).eq("id", dup.id);
         refreshViews(page.id);
-        return { ok: true, blockId: dup.id };
+        return { ok: true, blockId: dup.id, pages: 1 };
       }
     }
 
-    const { data: last } = await service
-      .from("moa_blocks")
-      .select("position")
-      .eq("page_id", page.id)
-      .is("deleted_at", null)
-      .order("position", { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    await recordHistory(service, auth, [page.id], "BLOCK_ADD", `${BLOCK_KIND_LABEL[input.kind]} 추가`);
     const { data: block, error } = await service
       .from("moa_blocks")
       .insert({
         page_id: page.id,
         organization_id: auth.organizationId,
         kind: input.kind,
-        position: (last?.position ?? 0) + 10,
+        position: await nextPosition(service, page.id),
         ...cols,
       })
       .select("id")
       .single();
     if (error || !block) return { ok: false, error: `추가하지 못했어요: ${error?.message ?? ""}` };
-    await checkProductSoon(service, cols.shop_code, cols.shop_product_id);
+    await checkProductSoon(service, [
+      { shop: cols.shop_code, id: cols.shop_product_id },
+      { shop: cols.alt_shop_code, id: cols.alt_shop_product_id },
+    ]);
     refreshViews(page.id);
-    return { ok: true, blockId: block.id };
+    return { ok: true, blockId: block.id, pages: 1 };
   } catch (err) {
     return fail(err);
   }
 }
 
-export async function updateBlock(input: { blockId: string; fields: BlockFieldsInput }): Promise<ActionResult> {
+/** 공통 묶음에 블록이 하나만 남으면 묶음 표시를 지운다 */
+async function tidyShared(service: Service, sharedKey: string | null) {
+  if (!sharedKey) return;
+  const { data } = await service.from("moa_blocks").select("id").eq("shared_key", sharedKey).is("deleted_at", null);
+  if (data && data.length === 1) await service.from("moa_blocks").update({ shared_key: null }).eq("id", data[0].id);
+}
+
+/**
+ * 블록 고치기. 공통 블록이면 scope "all"(기본)은 묶음 전체에, "this"는 이 페이지 블록만 고치고 묶음에서 뺀다.
+ */
+export async function updateBlock(input: {
+  blockId: string;
+  fields: BlockFieldsInput;
+  scope?: "all" | "this";
+}): Promise<ActionResult<{ pages: number }>> {
   const auth = await authorize();
   if ("error" in auth) return { ok: false, error: auth.error };
   const fields = blockFieldsSchema.safeParse(input.fields);
@@ -423,8 +559,14 @@ export async function updateBlock(input: { blockId: string; fields: BlockFieldsI
     const block = await ownBlock(service, auth, input.blockId);
     const cols = blockColumns(block.kind, fields.data);
     if ("error" in cols) return { ok: false, error: cols.error as string };
-    // 자동 구역 상품은 구역을 옮기지 않는다(같은 상품 중복 방지 규칙 유지)
-    if (block.kind === "PRODUCT" && block.in_auto_section !== cols.in_auto_section && cols.in_auto_section) {
+    // 주소가 그대로면 깨진 링크 점검 결과를 유지한다
+    if (cols.url === block.url && JSON.stringify(cols.data) === JSON.stringify(block.data)) {
+      delete cols.link_status;
+      delete cols.link_error;
+      delete cols.link_checked_at;
+    }
+    // 자동 구역의 같은 상품은 하나만
+    if (block.kind === "PRODUCT" && cols.in_auto_section) {
       const { data: dup } = await service
         .from("moa_blocks")
         .select("id")
@@ -437,50 +579,78 @@ export async function updateBlock(input: { blockId: string; fields: BlockFieldsI
         .maybeSingle();
       if (dup) return { ok: false, error: "이 상품은 이미 최근 소개한 상품 구역에 있어요." };
     }
-    const { error } = await service.from("moa_blocks").update(cols).eq("id", block.id);
+
+    const detach = input.scope === "this" && !!block.shared_key;
+    const group = detach ? [block] : await sharedGroup(service, block);
+    await recordHistory(service, auth, group.map((b) => b.page_id), "BLOCK_EDIT", `${blockLabel(block)} 고침${group.length > 1 ? "(공통 블록)" : ""}`);
+    const { error } = await service
+      .from("moa_blocks")
+      .update({ ...cols, ...(detach ? { shared_key: null } : {}) })
+      .in("id", group.map((b) => b.id));
     if (error) return { ok: false, error: `저장하지 못했어요: ${error.message}` };
-    if (cols.shop_code !== block.shop_code || cols.shop_product_id !== block.shop_product_id) {
-      await checkProductSoon(service, cols.shop_code, cols.shop_product_id);
+    if (detach) await tidyShared(service, block.shared_key);
+    if (
+      cols.shop_code !== block.shop_code ||
+      cols.shop_product_id !== block.shop_product_id ||
+      cols.alt_shop_code !== block.alt_shop_code ||
+      cols.alt_shop_product_id !== block.alt_shop_product_id
+    ) {
+      await checkProductSoon(service, [
+        { shop: cols.shop_code, id: cols.shop_product_id },
+        { shop: cols.alt_shop_code, id: cols.alt_shop_product_id },
+      ]);
     }
-    refreshViews(block.page_id);
-    return { ok: true };
+    refreshViews(...group.map((b) => b.page_id));
+    return { ok: true, pages: new Set(group.map((b) => b.page_id)).size };
   } catch (err) {
     return fail(err);
   }
 }
 
-/** 켜기 · 끄기 · 고정 (관리자 값 — 판매 상태와 따로 저장) */
-export async function toggleBlock(input: { blockId: string; enabled?: boolean; pinned?: boolean }): Promise<ActionResult> {
+/** 켜기 · 끄기 · 고정 (관리자 값 — 판매 상태와 따로 저장). 켜기 · 끄기는 공통 블록 묶음 전체에 적용한다. */
+export async function toggleBlock(input: { blockId: string; enabled?: boolean; pinned?: boolean }): Promise<ActionResult<{ pages: number }>> {
   const auth = await authorize();
   if ("error" in auth) return { ok: false, error: auth.error };
   try {
     const service = createServiceClient();
     const block = await ownBlock(service, auth, input.blockId);
-    const patch: Partial<BlockInsert> = {};
-    if (typeof input.enabled === "boolean") patch.enabled = input.enabled;
-    if (typeof input.pinned === "boolean" && block.in_auto_section) patch.pinned = input.pinned;
-    if (Object.keys(patch).length === 0) return { ok: true };
-    const { error } = await service.from("moa_blocks").update(patch).eq("id", block.id);
+    if (typeof input.pinned === "boolean" && block.in_auto_section) {
+      await recordHistory(service, auth, [block.page_id], "BLOCK_PIN", `${blockLabel(block)} ${input.pinned ? "고정" : "고정 풂"}`);
+      const { error } = await service.from("moa_blocks").update({ pinned: input.pinned }).eq("id", block.id);
+      if (error) return { ok: false, error: `바꾸지 못했어요: ${error.message}` };
+      refreshViews(block.page_id);
+      return { ok: true, pages: 1 };
+    }
+    if (typeof input.enabled !== "boolean") return { ok: true, pages: 1 };
+    const group = await sharedGroup(service, block);
+    await recordHistory(service, auth, group.map((b) => b.page_id), "BLOCK_TOGGLE", `${blockLabel(block)} ${input.enabled ? "켬" : "끔"}`);
+    const { error } = await service.from("moa_blocks").update({ enabled: input.enabled }).in("id", group.map((b) => b.id));
     if (error) return { ok: false, error: `바꾸지 못했어요: ${error.message}` };
-    refreshViews(block.page_id);
-    return { ok: true };
+    refreshViews(...group.map((b) => b.page_id));
+    return { ok: true, pages: new Set(group.map((b) => b.page_id)).size };
   } catch (err) {
     return fail(err);
   }
 }
 
-/** 지우기 — 지난 통계를 남기려고 표시만 한다 */
-export async function deleteBlock(input: { blockId: string }): Promise<ActionResult> {
+/** 지우기 — 지난 통계를 남기려고 표시만 한다. 공통 블록은 scope "all"이면 모든 페이지에서, "this"(기본)면 이 페이지에서만. */
+export async function deleteBlock(input: { blockId: string; scope?: "all" | "this" }): Promise<ActionResult<{ pages: number }>> {
   const auth = await authorize();
   if ("error" in auth) return { ok: false, error: auth.error };
   try {
     const service = createServiceClient();
     const block = await ownBlock(service, auth, input.blockId);
     if (block.kind === "AUTO_SECTION") return { ok: false, error: "최근 소개한 상품 구역은 지울 수 없어요. 끄기로 숨겨 주세요." };
-    const { error } = await service.from("moa_blocks").update({ deleted_at: new Date().toISOString() }).eq("id", block.id);
+    const group = input.scope === "all" ? await sharedGroup(service, block) : [block];
+    await recordHistory(service, auth, group.map((b) => b.page_id), "BLOCK_DELETE", `${blockLabel(block)} 지움`);
+    const { error } = await service
+      .from("moa_blocks")
+      .update({ deleted_at: new Date().toISOString() })
+      .in("id", group.map((b) => b.id));
     if (error) return { ok: false, error: `지우지 못했어요: ${error.message}` };
-    refreshViews(block.page_id);
-    return { ok: true };
+    await tidyShared(service, block.shared_key);
+    refreshViews(...group.map((b) => b.page_id));
+    return { ok: true, pages: new Set(group.map((b) => b.page_id)).size };
   } catch (err) {
     return fail(err);
   }
@@ -498,6 +668,7 @@ export async function reorderBlocks(input: { pageId: string; blockIds: string[] 
     const { data: blocks } = await service.from("moa_blocks").select("id").eq("page_id", page.id).is("deleted_at", null);
     const mine = new Set((blocks ?? []).map((b) => b.id));
     const ids = parsed.data.blockIds.filter((id) => mine.has(id));
+    await recordHistory(service, auth, [page.id], "REORDER", "블록 순서 바꿈");
     const results = await Promise.all(
       ids.map((id, i) => service.from("moa_blocks").update({ position: (i + 1) * 10 }).eq("id", id)),
     );
@@ -510,7 +681,7 @@ export async function reorderBlocks(input: { pageId: string; blockIds: string[] 
   }
 }
 
-/** 판매 상태 지금 확인 (페이지의 상품 전부) */
+/** 판매 상태 지금 확인 (페이지의 상품 · 대체 상품 전부) */
 export async function refreshPageProducts(input: { pageId: string }): Promise<ActionResult<{ checked: number; failed: number }>> {
   const auth = await authorize();
   if ("error" in auth) return { ok: false, error: auth.error };
@@ -519,15 +690,151 @@ export async function refreshPageProducts(input: { pageId: string }): Promise<Ac
     const page = await ownPage(service, auth, input.pageId);
     const { data: blocks } = await service
       .from("moa_blocks")
-      .select("shop_code, shop_product_id")
+      .select("shop_code, shop_product_id, alt_shop_code, alt_shop_product_id")
       .eq("page_id", page.id)
       .is("deleted_at", null)
-      .not("shop_code", "is", null);
+      .or("shop_code.not.is.null,alt_shop_code.not.is.null");
     const refs: ProductRef[] = [];
-    for (const b of blocks ?? []) if (isShopCode(b.shop_code) && b.shop_product_id != null) refs.push({ shop: b.shop_code, id: b.shop_product_id });
+    for (const b of blocks ?? []) {
+      if (isShopCode(b.shop_code) && b.shop_product_id != null) refs.push({ shop: b.shop_code, id: b.shop_product_id });
+      if (isShopCode(b.alt_shop_code) && b.alt_shop_product_id != null) refs.push({ shop: b.alt_shop_code, id: b.alt_shop_product_id });
+    }
     const result = await refreshProductStatuses(service, refs, Date.now() + 40_000);
     refreshViews(page.id);
     return { ok: true, checked: result.checked, failed: result.failed };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** 깨진 링크 지금 다시 확인 (이 페이지의 링크 · 배너 · SNS 버튼) */
+export async function recheckPageLinks(input: { pageId: string }): Promise<ActionResult<{ checked: number; broken: number }>> {
+  const auth = await authorize();
+  if ("error" in auth) return { ok: false, error: auth.error };
+  try {
+    const service = createServiceClient();
+    const page = await ownPage(service, auth, input.pageId);
+    const result = await checkLinksOfPage(service, page.id, Date.now() + 40_000);
+    refreshViews(page.id);
+    return { ok: true, ...result };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+// ---------------------------------------------------------------------
+// 되돌리기 (0064)
+// ---------------------------------------------------------------------
+
+/** 이력 한 건의 "바꾸기 직전" 상태로 페이지를 되돌린다. 되돌리기 자체도 이력에 남아 다시 되돌릴 수 있다. */
+export async function restoreHistory(input: { historyId: number }): Promise<ActionResult> {
+  const auth = await authorize();
+  if ("error" in auth) return { ok: false, error: auth.error };
+  if (!Number.isSafeInteger(input.historyId) || input.historyId <= 0) return { ok: false, error: "이력을 다시 골라 주세요." };
+  try {
+    const service = createServiceClient();
+    const { data: entry } = await service.from("moa_history").select("*").eq("id", input.historyId).maybeSingle();
+    if (!entry || entry.organization_id !== auth.organizationId) return { ok: false, error: "이력을 찾을 수 없어요." };
+    const page = await ownPage(service, auth, entry.page_id);
+    const snap = entry.snapshot as unknown as Snapshot;
+    if (!snap || typeof snap !== "object" || !Array.isArray(snap.blocks)) return { ok: false, error: "이 이력은 되돌릴 수 없는 형식이에요." };
+
+    const when = new Date(entry.created_at).toLocaleString("ko-KR", {
+      timeZone: "Asia/Seoul",
+      month: "numeric",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    await recordHistory(service, auth, [page.id], "RESTORE", `${when} “${entry.summary}” 직전 상태로 되돌림`);
+
+    // 1) 페이지 — 프로필 · 디자인 · 설정 (주소 · 공개 상태는 그대로)
+    const pagePatch: Record<string, unknown> = {};
+    for (const k of PAGE_RESTORE_FIELDS) if (snap.page && k in snap.page) pagePatch[k] = snap.page[k];
+    const pageUpdate = pagePatch as Database["public"]["Tables"]["moa_pages"]["Update"];
+    if (Object.keys(pagePatch).length > 0) {
+      const { error } = await service.from("moa_pages").update(pageUpdate).eq("id", page.id);
+      if (error) return { ok: false, error: `되돌리지 못했어요: ${error.message}` };
+    }
+
+    // 2) 블록 — 그때 없던 블록은 지움 표시, 그때 있던 블록은 그때 값으로(지웠던 블록은 다시 살림)
+    const keep = snap.blocks.filter((b) => b.page_id === page.id && b.organization_id === auth.organizationId);
+    const keepIds = new Set(keep.map((b) => b.id));
+    const { data: current } = await service.from("moa_blocks").select("id").eq("page_id", page.id).is("deleted_at", null);
+    const drop = (current ?? []).map((b) => b.id).filter((id) => !keepIds.has(id));
+    if (drop.length > 0) {
+      const { error } = await service.from("moa_blocks").update({ deleted_at: new Date().toISOString() }).in("id", drop);
+      if (error) return { ok: false, error: `되돌리지 못했어요: ${error.message}` };
+    }
+    if (keep.length > 0) {
+      // 깨진 링크 점검 결과 · 수정 시각은 지금 값을 둔다
+      const rows: BlockInsert[] = keep.map((b) => {
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        const { link_status, link_error, link_checked_at, updated_at, ...rest } = b;
+        return { ...rest, deleted_at: null };
+      });
+      const { error } = await service.from("moa_blocks").upsert(rows, { onConflict: "id" });
+      if (error) return { ok: false, error: `되돌리지 못했어요: ${error.message}` };
+    }
+    refreshViews(page.id);
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+// ---------------------------------------------------------------------
+// 캠페인 링크 (0064) — 주소 끝 ?c=값 으로 어디서 온 방문인지 나눠 센다
+// ---------------------------------------------------------------------
+
+const campaignSchema = z.object({
+  pageId: uuid,
+  code: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9._-]{1,40}$/, "캠페인 값은 영어 · 숫자 · 점(.) · 밑줄(_) · 하이픈(-)으로 40자까지 쓸 수 있어요."),
+  name: z.string().trim().max(60).default(""),
+});
+
+export async function createCampaign(input: z.input<typeof campaignSchema>): Promise<ActionResult<{ code: string }>> {
+  const auth = await authorize();
+  if ("error" in auth) return { ok: false, error: auth.error };
+  const parsed = campaignSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "입력을 확인해 주세요." };
+  try {
+    const service = createServiceClient();
+    const page = await ownPage(service, auth, parsed.data.pageId);
+    const { error } = await service.from("moa_campaigns").insert({
+      page_id: page.id,
+      organization_id: auth.organizationId,
+      code: parsed.data.code,
+      name: parsed.data.name,
+      created_by: auth.userId,
+    });
+    if (error) {
+      if (error.code === "23505") return { ok: false, error: "이 페이지에 이미 있는 캠페인 값이에요." };
+      return { ok: false, error: `만들지 못했어요: ${error.message}` };
+    }
+    revalidatePath(`/moa/${page.id}`);
+    return { ok: true, code: parsed.data.code };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** 캠페인 지우기 — 목록에서만 빠지고, 이미 집계된 숫자와 이미 나간 주소는 그대로 동작한다 */
+export async function deleteCampaign(input: { campaignId: string }): Promise<ActionResult> {
+  const auth = await authorize();
+  if ("error" in auth) return { ok: false, error: auth.error };
+  if (!uuid.safeParse(input.campaignId).success) return { ok: false, error: "캠페인을 다시 골라 주세요." };
+  try {
+    const service = createServiceClient();
+    const { data: c } = await service.from("moa_campaigns").select("id, page_id, organization_id").eq("id", input.campaignId).maybeSingle();
+    if (!c || c.organization_id !== auth.organizationId) return { ok: false, error: "캠페인을 찾을 수 없어요." };
+    const { error } = await service.from("moa_campaigns").delete().eq("id", c.id);
+    if (error) return { ok: false, error: `지우지 못했어요: ${error.message}` };
+    revalidatePath(`/moa/${c.page_id}`);
+    return { ok: true };
   } catch (err) {
     return fail(err);
   }
@@ -541,6 +848,7 @@ export async function copyTheme(input: { pageId: string; fromPageId: string }): 
     const service = createServiceClient();
     const page = await ownPage(service, auth, input.pageId);
     const from = await ownPage(service, auth, input.fromPageId);
+    await recordHistory(service, auth, [page.id], "THEME", `${from.title || from.slug} 디자인 가져옴`);
     const { error } = await service.from("moa_pages").update({ theme: from.theme }).eq("id", page.id);
     if (error) return { ok: false, error: `복사하지 못했어요: ${error.message}` };
     refreshViews(page.id);

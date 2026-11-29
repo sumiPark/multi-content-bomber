@@ -3,8 +3,8 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Copy, ExternalLink, Pause, Play, RefreshCw } from "lucide-react";
-import { refreshPageProducts, setPageStatus } from "@/app/(dashboard)/moa/actions";
+import { ArrowLeft, Copy, ExternalLink, Link2Off, Pause, Play, RefreshCw } from "lucide-react";
+import { recheckPageLinks, refreshPageProducts, setPageStatus } from "@/app/(dashboard)/moa/actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -14,7 +14,9 @@ import type { MoaTheme } from "@/lib/moa/theme";
 import { PAGE_STATUS_LABEL, type MoaBlockKind, type MoaPageView as PageData } from "@/lib/moa/types";
 import { cn } from "@/lib/utils";
 import { BlockList } from "./block-list";
+import { MoaCampaigns, type MoaCampaignsData } from "./moa-campaigns";
 import { DesignForm } from "./design-form";
+import { MoaHistory, type MoaHistoryEntry } from "./moa-history";
 import { MoaPageView } from "./moa-page-view";
 import { MoaStats } from "./moa-stats";
 import { SettingsForm } from "./settings-form";
@@ -29,9 +31,16 @@ export interface MoaStatsView {
   blockMeta: { id: string; kind: MoaBlockKind; name: string; inAutoSection: boolean; deleted: boolean }[];
 }
 
-type Tab = "blocks" | "design" | "settings" | "stats";
+type Tab = "blocks" | "design" | "settings" | "stats" | "campaigns" | "history";
 
-const TAB_LABEL: Record<Tab, string> = { blocks: "블록", design: "꾸미기", settings: "설정", stats: "통계" };
+const TAB_LABEL: Record<Tab, string> = {
+  blocks: "블록",
+  design: "꾸미기",
+  settings: "설정",
+  stats: "통계",
+  campaigns: "캠페인 링크 · QR",
+  history: "변경 이력",
+};
 
 export function MoaEditor({
   page,
@@ -42,6 +51,9 @@ export function MoaEditor({
   canManage,
   otherPages,
   stats,
+  sharedPages,
+  history,
+  campaigns,
 }: {
   page: PageData;
   tab: Tab;
@@ -51,6 +63,10 @@ export function MoaEditor({
   canManage: boolean;
   otherPages: { id: string; label: string }[];
   stats: MoaStatsView | null;
+  /** 공통 블록 묶음 → 같은 블록이 들어 있는 다른 페이지 이름 */
+  sharedPages: Record<string, string[]>;
+  history: MoaHistoryEntry[] | null;
+  campaigns: MoaCampaignsData | null;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -76,6 +92,16 @@ export function MoaEditor({
       const res = await refreshPageProducts({ pageId: page.id });
       if (!res.ok) return toast(res.error, "risk");
       toast(res.failed > 0 ? `상품 ${res.checked}개를 확인했어요. ${res.failed}개는 몰 응답이 없어 마지막 상태를 유지했어요.` : `상품 ${res.checked}개의 판매 상태를 확인했어요.`);
+      router.refresh();
+    });
+  };
+
+  const brokenLinks = page.blocks.filter((b) => b.linkStatus === "broken").length;
+  const checkLinks = () => {
+    start(async () => {
+      const res = await recheckPageLinks({ pageId: page.id });
+      if (!res.ok) return toast(res.error, "risk");
+      toast(res.broken > 0 ? `링크 ${res.checked}개를 확인했어요. ${res.broken}개가 열리지 않아요.` : `링크 ${res.checked}개를 확인했어요. 모두 열려요.`);
       router.refresh();
     });
   };
@@ -122,6 +148,9 @@ export function MoaEditor({
             <Button variant="outline" onClick={checkNow} disabled={pending}>
               <RefreshCw /> 판매 상태 지금 확인
             </Button>
+            <Button variant="outline" onClick={checkLinks} disabled={pending}>
+              <Link2Off /> 링크 지금 확인
+            </Button>
             {page.status === "PUBLISHED" ? (
               <Button variant="outline" onClick={() => setConfirmPause(true)} disabled={pending}>
                 <Pause /> 일시 중지
@@ -138,6 +167,12 @@ export function MoaEditor({
       {page.status === "DRAFT" && (
         <p className="rounded-lg bg-brand-soft px-4 py-3 text-sm text-ink-2">
           아직 비공개예요. 블록과 디자인을 정리한 뒤 “공개하기”를 누르면 moa.cuma.co.kr/{page.slug}에서 열리고 방문 · 클릭이 집계돼요.
+        </p>
+      )}
+
+      {brokenLinks > 0 && (
+        <p className="rounded-lg bg-risk-soft px-4 py-3 text-sm text-risk">
+          열리지 않는 링크가 {brokenLinks}개 있어요. 블록 목록에서 “링크 열리지 않음” 표시를 확인해 주세요(하루 한 번 자동 확인).
         </p>
       )}
 
@@ -159,10 +194,16 @@ export function MoaEditor({
 
       {tab === "stats" && stats ? (
         <MoaStats pageId={page.id} stats={stats} />
+      ) : tab === "campaigns" && campaigns ? (
+        <MoaCampaigns pageId={page.id} slug={page.slug} baseUrl={url} data={campaigns} canManage={canManage} />
+      ) : tab === "history" && history ? (
+        <MoaHistory entries={history} canManage={canManage} />
       ) : (
         <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_400px]">
           <div className="min-w-0">
-            {tab === "blocks" && <BlockList page={page} organizationId={organizationId} canManage={canManage} />}
+            {tab === "blocks" && (
+              <BlockList page={page} organizationId={organizationId} canManage={canManage} otherPages={otherPages} sharedPages={sharedPages} />
+            )}
             {tab === "design" && (
               <DesignForm page={page} organizationId={organizationId} canManage={canManage} otherPages={otherPages} onDraft={setDraftTheme} />
             )}

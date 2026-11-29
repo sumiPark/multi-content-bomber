@@ -48,6 +48,16 @@ export function inSchedule(b: Pick<MoaBlockView, "startsAt" | "endsAt">, now: nu
 
 export interface VisibleBlock extends MoaBlockView {
   sale: SaleDisplay;
+  /** 원래 상품을 못 사고 대체 상품은 살 수 있을 때 — 대체 상품 카드를 같이(숨김 설정이면 대신) 보여 준다 */
+  showAlt: boolean;
+}
+
+/** 대체 상품을 보여 줄지 — 원래 상품이 판매 중이 아니고, 대체 상품은 판매 중일 때만 */
+export function altActive(b: Pick<MoaBlockView, "alt" | "product">, hideSoldOut: boolean): boolean {
+  if (!b.alt) return false;
+  if (saleDisplay(b.product?.landingStatus ?? null, hideSoldOut).kind === "normal") return false;
+  // 대체 상품은 판매 중으로 확인된 것만(조회 전이면 보여 주지 않는다)
+  return b.alt.product?.landingStatus === "on_sale";
 }
 
 /**
@@ -59,8 +69,10 @@ export function visibleBlocks(page: MoaPageView, now: number) {
   for (const b of page.blocks) {
     if (!b.enabled || !inSchedule(b, now)) continue;
     const sale: SaleDisplay = b.shopCode ? saleDisplay(b.product?.landingStatus ?? null, page.hideSoldOut) : { kind: "normal" };
-    if (sale.kind === "hidden") continue;
-    shown.push({ ...b, sale });
+    const showAlt = b.kind === "PRODUCT" && altActive(b, page.hideSoldOut);
+    // 숨김 설정이어도 대체 상품이 있으면 그 자리에 대체 상품을 보여 준다
+    if (sale.kind === "hidden" && !showAlt) continue;
+    shown.push({ ...b, sale, showAlt });
   }
   const main = shown.filter((b) => !b.inAutoSection).sort((a, b) => a.position - b.position);
   const autoAll = shown

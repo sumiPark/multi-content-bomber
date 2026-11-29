@@ -109,15 +109,19 @@ export async function refreshProductStatuses(
 
 /** 점검할 상품 — 지우지 않은 블록에 걸린 상품 중 마지막 조회가 오래된 순서 */
 export async function dueProductRefs(service: Service, olderThanMs: number, limit: number): Promise<ProductRef[]> {
+  // 상품 블록 · 상품 배너 + 대체 상품 (0064)
   const { data: blocks, error } = await service
     .from("moa_blocks")
-    .select("shop_code, shop_product_id")
+    .select("shop_code, shop_product_id, alt_shop_code, alt_shop_product_id")
     .is("deleted_at", null)
-    .not("shop_code", "is", null);
+    .or("shop_code.not.is.null,alt_shop_code.not.is.null");
   if (error) throw new Error(`블록 조회 실패: ${error.message}`);
   const refs = new Map<string, ProductRef>();
   for (const b of blocks ?? []) {
     if (isShopCode(b.shop_code) && b.shop_product_id != null) refs.set(productKey(b.shop_code, b.shop_product_id), { shop: b.shop_code, id: b.shop_product_id });
+    if (isShopCode(b.alt_shop_code) && b.alt_shop_product_id != null) {
+      refs.set(productKey(b.alt_shop_code, b.alt_shop_product_id), { shop: b.alt_shop_code, id: b.alt_shop_product_id });
+    }
   }
   if (refs.size === 0) return [];
 

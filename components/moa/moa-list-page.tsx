@@ -24,7 +24,7 @@ export interface MoaAccountRow {
     title: string;
     status: MoaPageStatus;
     totals: PageTotals;
-    issues: { gray: number; deleted: number; failing: number };
+    issues: { gray: number; deleted: number; failing: number; broken: number };
   } | null;
 }
 
@@ -112,6 +112,7 @@ export function MoaListPage({ rows, canManage }: { rows: MoaAccountRow[]; canMan
                     p.issues.gray > 0 ? `품절 · 판매 종료 ${p.issues.gray}개` : null,
                     p.issues.deleted > 0 ? `몰에서 삭제 ${p.issues.deleted}개` : null,
                     p.issues.failing > 0 ? `판매 상태 확인 실패 ${p.issues.failing}개` : null,
+                    p.issues.broken > 0 ? `열리지 않는 링크 ${p.issues.broken}개` : null,
                   ].filter(Boolean)
                 : [];
               return (

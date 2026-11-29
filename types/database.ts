@@ -3344,6 +3344,12 @@ export type Database = {
           data: Json
           source: "MANUAL" | "CONTENT"
           surfaced_at: string
+          alt_shop_code: string | null
+          alt_shop_product_id: number | null
+          shared_key: string | null
+          link_status: "ok" | "broken" | null
+          link_checked_at: string | null
+          link_error: string | null
           deleted_at: string | null
           created_at: string
           updated_at: string
@@ -3368,6 +3374,12 @@ export type Database = {
           data?: Json
           source?: "MANUAL" | "CONTENT"
           surfaced_at?: string
+          alt_shop_code?: string | null
+          alt_shop_product_id?: number | null
+          shared_key?: string | null
+          link_status?: "ok" | "broken" | null
+          link_checked_at?: string | null
+          link_error?: string | null
           deleted_at?: string | null
           created_at?: string
           updated_at?: string
@@ -3476,6 +3488,74 @@ export type Database = {
           click_visits?: number
         }
         Update: Partial<Database["public"]["Tables"]["moa_daily_block_stats"]["Insert"]>
+        Relationships: []
+      }
+      // 모아링크 (0064)
+      moa_campaigns: {
+        Row: {
+          id: string
+          page_id: string
+          organization_id: string
+          code: string
+          name: string
+          created_by: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          page_id: string
+          organization_id: string
+          code: string
+          name?: string
+          created_by?: string | null
+          created_at?: string
+        }
+        Update: Partial<Database["public"]["Tables"]["moa_campaigns"]["Insert"]>
+        Relationships: []
+      }
+      moa_daily_campaign_stats: {
+        Row: {
+          day: string
+          page_id: string
+          campaign: string
+          views: number
+          visits: number
+          clicks: number
+          click_visits: number
+        }
+        Insert: {
+          day: string
+          page_id: string
+          campaign: string
+          views?: number
+          visits?: number
+          clicks?: number
+          click_visits?: number
+        }
+        Update: Partial<Database["public"]["Tables"]["moa_daily_campaign_stats"]["Insert"]>
+        Relationships: []
+      }
+      moa_history: {
+        Row: {
+          id: number
+          page_id: string
+          organization_id: string
+          actor: string | null
+          action: string
+          summary: string
+          snapshot: Json
+          created_at: string
+        }
+        Insert: {
+          page_id: string
+          organization_id: string
+          actor?: string | null
+          action: string
+          summary?: string
+          snapshot: Json
+          created_at?: string
+        }
+        Update: Partial<Database["public"]["Tables"]["moa_history"]["Insert"]>
         Relationships: []
       }
     }

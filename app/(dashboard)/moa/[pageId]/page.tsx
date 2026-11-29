@@ -1,14 +1,16 @@
 import { notFound, redirect } from "next/navigation";
+import type { MoaCampaignsData } from "@/components/moa/moa-campaigns";
 import { MoaEditor, type MoaStatsView } from "@/components/moa/moa-editor";
+import type { MoaHistoryEntry } from "@/components/moa/moa-history";
 import { getCurrentProfile, getServerSupabase, getSessionUser } from "@/lib/auth";
 import { loadPageView } from "@/lib/moa/load";
 import { publicUrl } from "@/lib/moa/slug";
-import { pageDetailStats, rangeStart, rollupToday } from "@/lib/moa/stats";
+import { pageDetailStats, pageTotals, rangeStart, rollupToday } from "@/lib/moa/stats";
 import { createServiceClient } from "@/lib/supabase/service";
 
 export const metadata = { title: "모아링크 꾸미기 | MCB" };
 
-const TABS = ["blocks", "design", "settings", "stats"] as const;
+const TABS = ["blocks", "design", "settings", "stats", "campaigns", "history"] as const;
 type Tab = (typeof TABS)[number];
 const RANGES = [1, 7, 30, 90] as const;
 
@@ -27,7 +29,7 @@ export default async function Page({ params, searchParams }: Props) {
   const { pageId } = await params;
   const sp = await searchParams;
   const tab: Tab = (TABS as readonly string[]).includes(sp.tab ?? "") ? (sp.tab as Tab) : "blocks";
-  const days = (RANGES as readonly number[]).includes(Number(sp.days)) ? Number(sp.days) : 7;
+  const days = (RANGES as readonly number[]).includes(Number(sp.days)) ? Number(sp.days) : tab === "campaigns" ? 30 : 7;
 
   if (!/^[0-9a-f-]{36}$/i.test(pageId)) notFound();
   const supabase = await getServerSupabase();
@@ -69,6 +71,71 @@ export default async function Page({ params, searchParams }: Props) {
     };
   }
 
+  // 공통 블록(0064) — 같은 묶음이 들어 있는 다른 페이지 이름
+  const pageLabel = new Map([[row.id, row.title || row.slug], ...(others ?? []).map((o) => [o.id, o.title || o.slug] as [string, string])]);
+  const sharedKeys = [...new Set(page.blocks.map((b) => b.sharedKey).filter((k): k is string => !!k))];
+  const sharedPages: Record<string, string[]> = {};
+  if (sharedKeys.length > 0) {
+    const { data: shared } = await service
+      .from("moa_blocks")
+      .select("shared_key, page_id")
+      .in("shared_key", sharedKeys)
+      .is("deleted_at", null)
+      .neq("page_id", row.id);
+    for (const s of shared ?? []) {
+      if (!s.shared_key) continue;
+      (sharedPages[s.shared_key] ??= []).push(pageLabel.get(s.page_id) ?? "다른 페이지");
+    }
+  }
+
+  let history: MoaHistoryEntry[] | null = null;
+  if (tab === "history") {
+    const { data: rows } = await supabase
+      .from("moa_history")
+      .select("id, action, summary, created_at, actor")
+      .eq("page_id", row.id)
+      .order("created_at", { ascending: false })
+      .limit(100);
+    const actorIds = [...new Set((rows ?? []).map((r) => r.actor).filter((a): a is string => !!a))];
+    const { data: people } = actorIds.length
+      ? await service.from("profiles").select("id, full_name, email").in("id", actorIds)
+      : { data: [] };
+    const nameOf = new Map((people ?? []).map((p) => [p.id, p.full_name || p.email?.split("@")[0] || null]));
+    history = (rows ?? []).map((r) => ({
+      id: r.id,
+      action: r.action,
+      summary: r.summary,
+      createdAt: r.created_at,
+      actorName: r.actor ? (nameOf.get(r.actor) ?? null) : null,
+    }));
+  }
+
+  let campaigns: MoaCampaignsData | null = null;
+  if (tab === "campaigns") {
+    await rollupToday(service);
+    const from = rangeStart(days);
+    const [{ data: list }, { data: statRows }, totals] = await Promise.all([
+      supabase.from("moa_campaigns").select("id, code, name").eq("page_id", row.id).order("created_at", { ascending: false }),
+      service.from("moa_daily_campaign_stats").select("campaign, views, visits, clicks, click_visits").eq("page_id", row.id).gte("day", from),
+      pageTotals(service, [row.id], from),
+    ]);
+    const byCampaign = new Map<string, { campaign: string; views: number; visits: number; clicks: number; clickVisits: number }>();
+    for (const r of statRows ?? []) {
+      const t = byCampaign.get(r.campaign) ?? { campaign: r.campaign, views: 0, visits: 0, clicks: 0, clickVisits: 0 };
+      t.views += r.views;
+      t.visits += r.visits;
+      t.clicks += r.clicks;
+      t.clickVisits += r.click_visits;
+      byCampaign.set(r.campaign, t);
+    }
+    campaigns = {
+      days,
+      campaigns: list ?? [],
+      stats: [...byCampaign.values()].sort((a, b) => b.visits - a.visits),
+      pageVisits: totals.get(row.id)?.visits ?? 0,
+    };
+  }
+
   return (
     <MoaEditor
       key={`${page.id}:${tab}`}
@@ -80,6 +147,9 @@ export default async function Page({ params, searchParams }: Props) {
       canManage={canManage}
       otherPages={(others ?? []).map((o) => ({ id: o.id, label: o.title || o.slug }))}
       stats={stats}
+      sharedPages={sharedPages}
+      history={history}
+      campaigns={campaigns}
     />
   );
 }

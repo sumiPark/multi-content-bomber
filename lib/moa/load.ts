@@ -13,18 +13,28 @@ type StatusRow = Database["public"]["Tables"]["moa_product_status"]["Row"];
 
 export const productKey = (shop: string, id: number) => `${shop}:${id}`;
 
+function toProductState(s: StatusRow | undefined): MoaProductState {
+  return {
+    name: s?.name ?? null,
+    price: s?.price ?? null,
+    imageUrl: s?.image_url ?? null,
+    landingStatus: s?.landing_status ?? null,
+    failCount: s?.fail_count ?? 0,
+    checkedAt: s?.checked_at ?? null,
+  };
+}
+
 export function toBlockView(b: BlockRow, status: Map<string, StatusRow>): MoaBlockView {
   const s = b.shop_code && b.shop_product_id != null ? status.get(productKey(b.shop_code, b.shop_product_id)) : undefined;
-  const product: MoaProductState | null = b.shop_code
-    ? {
-        name: s?.name ?? null,
-        price: s?.price ?? null,
-        imageUrl: s?.image_url ?? null,
-        landingStatus: s?.landing_status ?? null,
-        failCount: s?.fail_count ?? 0,
-        checkedAt: s?.checked_at ?? null,
-      }
-    : null;
+  const product: MoaProductState | null = b.shop_code ? toProductState(s) : null;
+  const alt =
+    b.alt_shop_code && b.alt_shop_product_id != null
+      ? {
+          shopCode: b.alt_shop_code as ShopCode,
+          productId: b.alt_shop_product_id,
+          product: toProductState(status.get(productKey(b.alt_shop_code, b.alt_shop_product_id))),
+        }
+      : null;
   return {
     id: b.id,
     kind: b.kind,
@@ -44,6 +54,11 @@ export function toBlockView(b: BlockRow, status: Map<string, StatusRow>): MoaBlo
     source: b.source,
     surfacedAt: b.surfaced_at,
     product,
+    alt,
+    sharedKey: b.shared_key,
+    linkStatus: b.link_status,
+    linkError: b.link_error,
+    linkCheckedAt: b.link_checked_at,
   };
 }
 
@@ -63,14 +78,21 @@ export function toPageView(p: PageRow, blocks: MoaBlockView[]): MoaPageView {
 }
 
 /** 블록들의 상품 상태를 읽는다 (몰 · 번호 쌍) */
-export async function loadStatusMap(service: Service, blocks: Pick<BlockRow, "shop_code" | "shop_product_id">[]) {
+export async function loadStatusMap(
+  service: Service,
+  blocks: (Pick<BlockRow, "shop_code" | "shop_product_id"> & Partial<Pick<BlockRow, "alt_shop_code" | "alt_shop_product_id">>)[],
+) {
   const map = new Map<string, StatusRow>();
   const byShop = new Map<string, number[]>();
+  const add = (shop: string | null | undefined, id: number | null | undefined) => {
+    if (!shop || id == null) return;
+    const list = byShop.get(shop) ?? [];
+    list.push(id);
+    byShop.set(shop, list);
+  };
   for (const b of blocks) {
-    if (!b.shop_code || b.shop_product_id == null) continue;
-    const list = byShop.get(b.shop_code) ?? [];
-    list.push(b.shop_product_id);
-    byShop.set(b.shop_code, list);
+    add(b.shop_code, b.shop_product_id);
+    add(b.alt_shop_code, b.alt_shop_product_id);
   }
   await Promise.all(
     [...byShop].map(async ([shop, ids]) => {

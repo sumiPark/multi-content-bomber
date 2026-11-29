@@ -57,11 +57,25 @@ function scheduleBadge(b: MoaBlockView, now: number): string | null {
   return null;
 }
 
-export function BlockList({ page, organizationId, canManage }: { page: MoaPageView; organizationId: string; canManage: boolean }) {
+export function BlockList({
+  page,
+  organizationId,
+  canManage,
+  otherPages,
+  sharedPages,
+}: {
+  page: MoaPageView;
+  organizationId: string;
+  canManage: boolean;
+  otherPages: { id: string; label: string }[];
+  sharedPages: Record<string, string[]>;
+}) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [form, setForm] = useState<BlockFormTarget | null>(null);
   const [removing, setRemoving] = useState<MoaBlockView | null>(null);
+  const [removeAll, setRemoveAll] = useState(false);
+  const sharedWith = (b: MoaBlockView | null): string[] => (b?.sharedKey ? (sharedPages[b.sharedKey] ?? []) : []);
   const [adding, setAdding] = useState(false);
   // 미리보기와 상태 배지가 같은 시각을 쓰게 한 번만 잰다
   const [now] = useState(() => Date.now());
@@ -91,14 +105,15 @@ export function BlockList({ page, organizationId, canManage }: { page: MoaPageVi
     if (shownUnpinned > Math.max(0, page.autoLimit - pinnedCount)) overLimit.add(b.id);
   }
 
-  const run = (fn: () => Promise<{ ok: true } | { ok: false; error: string }>, done: string) => {
+  const run = <R extends { ok: true }>(fn: () => Promise<R | { ok: false; error: string }>, done: string | ((res: R) => string)) => {
     start(async () => {
       const res = await fn();
-      if (!res.ok) return toast(res.error, "risk");
-      toast(done);
+      if (!res.ok) return toast((res as { error: string }).error, "risk");
+      toast(typeof done === "string" ? done : done(res as R));
       router.refresh();
     });
   };
+  const withPages = (msg: string) => (res: { pages: number }) => (res.pages > 1 ? `${msg} 공통 블록이라 ${res.pages}개 페이지에 같이 적용했어요.` : msg);
 
   const saveOrder = () => {
     if (order.join(",") === mainKey) return;
@@ -110,6 +125,7 @@ export function BlockList({ page, organizationId, canManage }: { page: MoaPageVi
     const sale = b.shopCode ? saleDisplay(b.product?.landingStatus ?? null, page.hideSoldOut) : null;
     const schedule = scheduleBadge(b, now);
     const price = b.kind === "PRODUCT" ? formatPrice(b.product?.price ?? null) : null;
+    const shared = sharedWith(b);
     return (
       <div className={cn("flex items-center gap-2.5 px-3 py-2.5", !b.enabled && "opacity-60")}>
         {opts.draggable && canManage ? (
@@ -144,7 +160,19 @@ export function BlockList({ page, organizationId, canManage }: { page: MoaPageVi
             {b.product && b.product.failCount >= STATUS_FAIL_ALERT && <Badge variant="destructive">판매 상태 확인 실패</Badge>}
             {b.shopCode && !b.product?.checkedAt && <Badge variant="secondary">판매 상태 확인 전</Badge>}
             {overLimit.has(b.id) && <Badge variant="secondary">개수 상한 넘어 안 보임</Badge>}
+            {shared.length > 0 && (
+              <Badge variant="default" title={`같이 들어 있는 페이지: ${shared.join(", ")}`}>
+                공통 블록 · {shared.length + 1}개 페이지
+              </Badge>
+            )}
+            {b.alt && (
+              <Badge variant="secondary" className="max-w-[240px]" title="품절 · 판매 종료일 때 대신 보여 줄 상품">
+                <span className="truncate">품절 시 대체: {b.alt.product?.name ?? `상품 ${b.alt.productId}`}</span>
+              </Badge>
+            )}
+            {b.linkStatus === "broken" && <Badge variant="destructive">링크 열리지 않음</Badge>}
           </div>
+          {b.linkStatus === "broken" && b.linkError && <p className="mt-0.5 text-xs text-risk">{b.linkError}</p>}
         </div>
         {canManage && (
           <div className="flex shrink-0 items-center">
@@ -166,7 +194,9 @@ export function BlockList({ page, organizationId, canManage }: { page: MoaPageVi
               aria-label={b.enabled ? "끄기" : "켜기"}
               title={b.enabled ? "끄기(숨김)" : "켜기"}
               disabled={pending}
-              onClick={() => run(() => toggleBlock({ blockId: b.id, enabled: !b.enabled }), b.enabled ? "껐어요. 방문자에게 안 보여요." : "켰어요.")}
+              onClick={() =>
+                run(() => toggleBlock({ blockId: b.id, enabled: !b.enabled }), withPages(b.enabled ? "껐어요. 방문자에게 안 보여요." : "켰어요."))
+              }
             >
               {b.enabled ? <Eye /> : <EyeOff />}
             </Button>
@@ -174,7 +204,16 @@ export function BlockList({ page, organizationId, canManage }: { page: MoaPageVi
               <Pencil />
             </Button>
             {b.kind !== "AUTO_SECTION" && (
-              <Button variant="ghost" size="icon-sm" aria-label="지우기" title="지우기" onClick={() => setRemoving(b)}>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="지우기"
+                title="지우기"
+                onClick={() => {
+                  setRemoveAll(false);
+                  setRemoving(b);
+                }}
+              >
                 <Trash2 />
               </Button>
             )}
@@ -258,7 +297,16 @@ export function BlockList({ page, organizationId, canManage }: { page: MoaPageVi
         {order.length === 0 && <p className="px-3 py-8 text-center text-sm text-muted-foreground">블록이 없어요.</p>}
       </Reorder.Group>
 
-      {form && <BlockForm pageId={page.id} organizationId={organizationId} target={form} onClose={() => setForm(null)} />}
+      {form && (
+        <BlockForm
+          pageId={page.id}
+          organizationId={organizationId}
+          target={form}
+          otherPages={otherPages}
+          sharedWith={form.mode === "edit" ? sharedWith(form.block) : []}
+          onClose={() => setForm(null)}
+        />
+      )}
 
       <ConfirmDialog
         open={!!removing}
@@ -270,13 +318,22 @@ export function BlockList({ page, organizationId, canManage }: { page: MoaPageVi
           const b = removing;
           if (!b) return;
           setRemoving(null);
-          run(() => deleteBlock({ blockId: b.id }), "지웠어요. 지난 통계는 남아 있어요.");
+          run(() => deleteBlock({ blockId: b.id, scope: removeAll ? "all" : "this" }), withPages("지웠어요. 지난 통계는 남아 있어요."));
         }}
         onClose={() => setRemoving(null)}
       >
         <p className="text-sm text-ink-2">
-          “{removing ? blockName(removing) : ""}”을(를) 페이지에서 지워요. 잠시 숨기려면 지우는 대신 끄기(눈 아이콘)를 써 주세요.
+          “{removing ? blockName(removing) : ""}”을(를) 페이지에서 지워요. 잠시 숨기려면 지우는 대신 끄기(눈 아이콘)를 써 주세요. 잘못 지웠으면 변경 이력에서 되돌릴 수 있어요.
         </p>
+        {sharedWith(removing).length > 0 && (
+          <label className="mt-3 flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={removeAll} onChange={(e) => setRemoveAll(e.target.checked)} />
+            <span>
+              다른 페이지에서도 같이 지우기
+              <span className="block text-xs text-muted-foreground">{sharedWith(removing).join(", ")}</span>
+            </span>
+          </label>
+        )}
       </ConfirmDialog>
     </div>
   );

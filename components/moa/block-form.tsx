@@ -18,6 +18,7 @@ import { Modal } from "./modal";
 // 블록 추가 · 고치기 창. 종류마다 필요한 칸만 보여 준다.
 //   상품: 이름 검색(수집한 상품) 또는 몰 상품 주소 붙여 넣기(광고 전용 상품도 됨)
 //   공개 기간: 시작 · 종료 시각(비우면 항상). 행사 배너를 사람 손 없이 켜고 끈다.
+//   품절 시 대체 상품 · 다른 페이지에도 넣기(공통 블록) — 0064
 
 export type BlockFormTarget =
   | { mode: "add"; kind: Exclude<MoaBlockKind, "AUTO_SECTION">; inAutoSection?: boolean }
@@ -46,11 +47,17 @@ export function BlockForm({
   pageId,
   organizationId,
   target,
+  otherPages,
+  sharedWith,
   onClose,
 }: {
   pageId: string;
   organizationId: string;
   target: BlockFormTarget;
+  /** 같은 블록을 같이 넣을 수 있는 다른 페이지 */
+  otherPages: { id: string; label: string }[];
+  /** 고치는 블록이 공통 블록이면 같이 들어 있는 다른 페이지 이름 */
+  sharedWith: string[];
   onClose: () => void;
 }) {
   const router = useRouter();
@@ -73,6 +80,14 @@ export function BlockForm({
       ? { shop: edit.shopCode, productId: edit.shopProductId, name: edit.product?.name ?? `상품 ${edit.shopProductId}`, image: edit.product?.imageUrl ?? null }
       : null,
   );
+  const [alt, setAlt] = useState<Picked | null>(
+    edit?.alt
+      ? { shop: edit.alt.shopCode, productId: edit.alt.productId, name: edit.alt.product?.name ?? `상품 ${edit.alt.productId}`, image: edit.alt.product?.imageUrl ?? null }
+      : null,
+  );
+  const [useAlt, setUseAlt] = useState(!!edit?.alt);
+  const [alsoIds, setAlsoIds] = useState<string[]>([]);
+  const [onlyThis, setOnlyThis] = useState(false);
   // 배너는 주소 대신 상품과 연결할 수 있다(품절 규칙 적용)
   const [bannerTarget, setBannerTarget] = useState<"url" | "product">(kind === "BANNER" && edit?.shopCode ? "product" : "url");
   const [error, setError] = useState<string | null>(null);
@@ -93,6 +108,8 @@ export function BlockForm({
       enabled: edit?.enabled ?? true,
       inAutoSection: inAuto,
       pinned: edit?.pinned ?? false,
+      altShop: kind === "PRODUCT" && useAlt && alt ? alt.shop : null,
+      altProductId: kind === "PRODUCT" && useAlt && alt ? alt.productId : null,
       data: {
         ...(edit?.data ?? {}),
         ...(kind === "PRODUCT" || kind === "LINK" ? { buttonLabel: buttonLabel || undefined } : {}),
@@ -101,14 +118,26 @@ export function BlockForm({
       },
     };
     start(async () => {
+      if (kind === "PRODUCT" && useAlt && !alt) {
+        setError("대체 상품을 골라 주세요. 쓰지 않으려면 체크를 풀어 주세요.");
+        return;
+      }
       const res = edit
-        ? await updateBlock({ blockId: edit.id, fields })
-        : await addBlock({ pageId, kind: kind as Exclude<MoaBlockKind, "AUTO_SECTION">, fields });
+        ? await updateBlock({ blockId: edit.id, fields, scope: onlyThis ? "this" : "all" })
+        : await addBlock({ pageId, kind: kind as Exclude<MoaBlockKind, "AUTO_SECTION">, fields, alsoPageIds: inAuto ? [] : alsoIds });
       if (!res.ok) {
         setError(res.error);
         return;
       }
-      toast(edit ? "저장했어요." : "추가했어요.");
+      toast(
+        edit
+          ? res.pages > 1
+            ? `저장했어요. 공통 블록이라 ${res.pages}개 페이지에 같이 적용했어요.`
+            : "저장했어요."
+          : res.pages > 1
+            ? `${res.pages}개 페이지에 추가했어요. 공통 블록으로 묶여서 고치기 · 켜기 · 끄기가 같이 적용돼요.`
+            : "추가했어요.",
+      );
       onClose();
       router.refresh();
     });
@@ -208,6 +237,49 @@ export function BlockForm({
 
       {kind === "SOCIAL" && <SocialItems items={items} onChange={setItems} />}
 
+      {kind === "PRODUCT" && (
+        <div className="space-y-2 rounded-md border p-3">
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <input type="checkbox" className="size-4 accent-primary" checked={useAlt} onChange={(e) => setUseAlt(e.target.checked)} />
+            품절 · 판매 종료일 때 대신 보여 줄 상품
+          </label>
+          <p className="text-xs text-muted-foreground">
+            원래 상품을 살 수 없으면 회색 카드 아래에 이 상품을 붙여요(“품절 상품 숨기기”를 켰으면 그 자리에 이 상품만 보여요). 대체 상품도 판매 상태를 같이 확인해서, 판매 중일 때만 보여요.
+          </p>
+          {useAlt && <ProductPicker label="대체 상품" picked={alt} onPick={setAlt} />}
+        </div>
+      )}
+
+      {!edit && !inAuto && otherPages.length > 0 && (
+        <div className="space-y-2 rounded-md border p-3">
+          <p className="text-sm font-medium">다른 페이지에도 넣기 (선택)</p>
+          <p className="text-xs text-muted-foreground">고르면 같은 블록이 그 페이지 맨 아래에도 들어가고 공통 블록으로 묶여요. 나중에 고치기 · 켜기 · 끄기를 한 번에 할 수 있어요.</p>
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+            {otherPages.map((o) => (
+              <label key={o.id} className="flex items-center gap-1.5 text-sm">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-primary"
+                  checked={alsoIds.includes(o.id)}
+                  onChange={(e) => setAlsoIds((ids) => (e.target.checked ? [...ids, o.id] : ids.filter((id) => id !== o.id)))}
+                />
+                {o.label}
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {edit && sharedWith.length > 0 && (
+        <div className="space-y-2 rounded-md bg-brand-soft p-3 text-sm text-ink-2">
+          <p>공통 블록이에요. 저장하면 {sharedWith.join(", ")} 페이지에도 같이 적용돼요.</p>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" className="size-4 accent-primary" checked={onlyThis} onChange={(e) => setOnlyThis(e.target.checked)} />
+            이 페이지만 고치기 (공통 묶음에서 빼요)
+          </label>
+        </div>
+      )}
+
       {kind !== "AUTO_SECTION" && kind !== "SOCIAL" && kind !== "HEADING" && (
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
@@ -273,7 +345,7 @@ function SocialItems({ items, onChange }: { items: SocialItem[]; onChange: (item
   );
 }
 
-function ProductPicker({ picked, onPick }: { picked: Picked | null; onPick: (p: Picked) => void }) {
+function ProductPicker({ label = "상품", picked, onPick }: { label?: string; picked: Picked | null; onPick: (p: Picked) => void }) {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<ProductHit[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -294,7 +366,7 @@ function ProductPicker({ picked, onPick }: { picked: Picked | null; onPick: (p: 
 
   return (
     <div className="space-y-2">
-      <p className="text-sm font-medium">상품</p>
+      <p className="text-sm font-medium">{label}</p>
       {picked && (
         <div className="flex items-center gap-3 rounded-md border bg-surface-2 p-2.5">
           {picked.image ? (

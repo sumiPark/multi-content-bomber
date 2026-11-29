@@ -204,7 +204,31 @@ function SaleBadge({ label }: { label: string }) {
   );
 }
 
-function ProductCard({
+// 상품 카드 + 품절일 때 대체 상품 (0064). 원래 상품이 회색이면 아래에 대체 상품을 붙이고,
+// "품절 상품 숨기기"로 원래 상품이 숨는 경우엔 그 자리에 대체 상품만 보여 준다. 누르면 같은 블록 기록(?alt=1).
+function ProductCard(props: { b: VisibleBlock; href: string | undefined; buttonClass: string; layout: "list" | "grid" }) {
+  const { b, href } = props;
+  if (!b.showAlt || !b.alt) return <ProductCardInner {...props} />;
+  const altBlock: VisibleBlock = {
+    ...b,
+    title: "",
+    subtitle: b.sale.kind === "hidden" ? "" : "품절 대신 이 상품은 어때요",
+    imageUrl: null,
+    product: b.alt.product,
+    sale: { kind: "normal" },
+    showAlt: false,
+  };
+  const altHref = href ? `${href}${href.includes("?") ? "&" : "?"}alt=1` : undefined;
+  if (b.sale.kind === "hidden") return <ProductCardInner {...props} b={altBlock} href={altHref} />;
+  return (
+    <>
+      <ProductCardInner {...props} />
+      <ProductCardInner {...props} b={altBlock} href={altHref} />
+    </>
+  );
+}
+
+function ProductCardInner({
   b,
   href,
   buttonClass,

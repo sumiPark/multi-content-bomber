@@ -33,8 +33,8 @@ export default async function Page() {
   await rollupToday(service);
   const totals = await pageTotals(service, pageIds, rangeStart(7)).catch(() => new Map());
 
-  // 확인할 것 — 판매 상태 때문에 회색 · 숨김이 된 상품, 조회가 계속 실패한 상품
-  const issues = new Map<string, { gray: number; deleted: number; failing: number }>();
+  // 확인할 것 — 판매 상태 때문에 회색 · 숨김이 된 상품, 조회가 계속 실패한 상품, 깨진 링크(0064)
+  const issues = new Map<string, { gray: number; deleted: number; failing: number; broken: number }>();
   if (pageIds.length > 0) {
     const { data: blocks } = await supabase
       .from("moa_blocks")
@@ -47,10 +47,22 @@ export default async function Page() {
     for (const b of blocks ?? []) {
       if (!b.enabled || !b.shop_code || b.shop_product_id == null) continue;
       const s = st.get(productKey(b.shop_code, b.shop_product_id));
-      const i = issues.get(b.page_id) ?? { gray: 0, deleted: 0, failing: 0 };
+      const i = issues.get(b.page_id) ?? { gray: 0, deleted: 0, failing: 0, broken: 0 };
       if (s?.landing_status === "deleted") i.deleted++;
       else if (s && ["sold_out", "suspended", "sale_ended", "not_open"].includes(s.landing_status ?? "")) i.gray++;
       if ((s?.fail_count ?? 0) >= STATUS_FAIL_ALERT) i.failing++;
+      issues.set(b.page_id, i);
+    }
+    const { data: broken } = await supabase
+      .from("moa_blocks")
+      .select("page_id")
+      .in("page_id", pageIds)
+      .is("deleted_at", null)
+      .eq("enabled", true)
+      .eq("link_status", "broken");
+    for (const b of broken ?? []) {
+      const i = issues.get(b.page_id) ?? { gray: 0, deleted: 0, failing: 0, broken: 0 };
+      i.broken++;
       issues.set(b.page_id, i);
     }
   }
@@ -72,7 +84,7 @@ export default async function Page() {
               title: p.title,
               status: p.status,
               totals: totals.get(p.id) ?? { views: 0, visits: 0, clicks: 0, clickVisits: 0 },
-              issues: issues.get(p.id) ?? { gray: 0, deleted: 0, failing: 0 },
+              issues: issues.get(p.id) ?? { gray: 0, deleted: 0, failing: 0, broken: 0 },
             }
           : null,
       };

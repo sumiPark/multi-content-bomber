@@ -91,6 +91,14 @@ export interface MoaBlockView {
   source: "MANUAL" | "CONTENT";
   surfacedAt: string;
   product: MoaProductState | null;
+  /** 품절 · 판매 종료일 때 대신 보여 줄 상품 (0064) */
+  alt: { shopCode: ShopCode; productId: number; product: MoaProductState | null } | null;
+  /** 여러 페이지에 같이 넣은 공통 블록 묶음 (0064) */
+  sharedKey: string | null;
+  /** 깨진 링크 점검 결과 (0064) — null은 아직 안 봄 */
+  linkStatus: "ok" | "broken" | null;
+  linkError: string | null;
+  linkCheckedAt: string | null;
 }
 
 export interface MoaPageView {

@@ -1,5 +1,6 @@
 import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
+import { checkDueLinks } from "@/lib/moa/link-check";
 import { MOA_CACHE_TAG } from "@/lib/moa/public";
 import { dueProductRefs, refreshProductStatuses } from "@/lib/moa/stock";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -28,11 +29,20 @@ export async function POST(request: Request) {
   if (valid !== true) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
 
   try {
+    const started = Date.now();
     const refs = await dueProductRefs(service, RECHECK_MS, LIMIT);
-    const result = await refreshProductStatuses(service, refs, Date.now() + 45_000);
+    const result = await refreshProductStatuses(service, refs, started + 40_000);
     if (result.changed > 0) revalidateTag(MOA_CACHE_TAG, { expire: 0 });
-    console.log("[moa-stock]", JSON.stringify({ due: refs.length, ...result }));
-    return NextResponse.json({ due: refs.length, ...result });
+    // 남는 시간에 깨진 링크 점검(하루 한 번 대상, 0064). 실패해도 판매 상태 결과는 그대로 돌려준다.
+    let links = { checked: 0, broken: 0 };
+    if (Date.now() < started + 40_000) {
+      links = await checkDueLinks(service, started + 50_000).catch((err) => {
+        console.error("[moa-stock] 링크 점검 실패:", err);
+        return links;
+      });
+    }
+    console.log("[moa-stock]", JSON.stringify({ due: refs.length, ...result, links }));
+    return NextResponse.json({ due: refs.length, ...result, links });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error("[moa-stock]", message);

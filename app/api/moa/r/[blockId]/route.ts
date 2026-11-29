@@ -20,7 +20,7 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ blockId
   const service = createServiceClient();
   const { data: block } = await service
     .from("moa_blocks")
-    .select("id, page_id, kind, url, shop_code, shop_product_id, data, enabled, starts_at, ends_at, deleted_at")
+    .select("id, page_id, kind, url, shop_code, shop_product_id, alt_shop_code, alt_shop_product_id, data, enabled, starts_at, ends_at, deleted_at")
     .eq("id", blockId)
     .maybeSingle();
   if (!block) return NextResponse.redirect(fallback, 302);
@@ -32,8 +32,14 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ blockId
   const pageUrl = host === MOA_HOST ? publicUrl(page.slug) : new URL(`/m/${page.slug}`, request.url).toString();
 
   const sp = request.nextUrl.searchParams;
+  // 대체 상품 카드(?alt=1) — 대체 상품이 판매 중일 때만 그쪽으로 보낸다
+  const useAlt = sp.get("alt") === "1" && !!block.alt_shop_code && block.alt_shop_product_id != null;
+  const shopCode = useAlt ? block.alt_shop_code : block.shop_code;
+  const shopProductId = useAlt ? block.alt_shop_product_id : block.shop_product_id;
   let target: string | null;
-  if (block.kind === "SOCIAL") {
+  if (useAlt) {
+    target = blockTarget({ kind: "PRODUCT", url: null, shop_code: shopCode, shop_product_id: shopProductId });
+  } else if (block.kind === "SOCIAL") {
     const items = parseBlockData(block.data).items ?? [];
     const item = items[Number(sp.get("i") ?? -1)];
     target = item ? socialTarget(item.type, item.url) : null;
@@ -43,14 +49,14 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ blockId
 
   // 지운 · 끈 · 기간 밖 블록, 못 사는 상품은 페이지로 돌려보낸다(옛 화면을 띄워 둔 방문자)
   let ok = !block.deleted_at && block.enabled && inSchedule({ startsAt: block.starts_at, endsAt: block.ends_at }, Date.now());
-  if (ok && block.shop_code && block.shop_product_id != null) {
+  if (ok && shopCode && shopProductId != null) {
     const { data: st } = await service
       .from("moa_product_status")
       .select("landing_status")
-      .eq("shop_code", block.shop_code)
-      .eq("shop_product_id", block.shop_product_id)
+      .eq("shop_code", shopCode)
+      .eq("shop_product_id", shopProductId)
       .maybeSingle();
-    ok = saleDisplay(st?.landing_status ?? null, page.hide_sold_out).kind === "normal";
+    ok = useAlt ? st?.landing_status === "on_sale" : saleDisplay(st?.landing_status ?? null, page.hide_sold_out).kind === "normal";
   }
   if (!target || !ok) return NextResponse.redirect(pageUrl, 302);
 
