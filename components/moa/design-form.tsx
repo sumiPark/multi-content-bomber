@@ -100,7 +100,7 @@ export function DesignForm({
             value={theme.backgroundImage}
             onChange={(v) => set({ backgroundImage: v })}
             organizationId={organizationId}
-            hint="세로로 긴 이미지를 권장해요. 글자가 잘 보이도록 흐리거나 밝은 이미지를 써 주세요."
+            hint="1080×1920 세로 이미지를 권장해요. 배경은 화면에 고정되어 스크롤해도 같은 부분이 보이고, 가장자리는 폰 화면 비율에 따라 조금 잘려요. 프로필 · 제목 뒤에는 배경색 판이 깔려요."
           />
         </CardContent>
       </Card>

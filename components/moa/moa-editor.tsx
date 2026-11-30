@@ -226,7 +226,7 @@ export function MoaEditor({
           <aside className="lg:sticky lg:top-20" aria-label="휴대폰 미리보기">
             <p className="mb-2 text-xs text-muted-foreground">미리보기 — 방문자에게 보이는 모습(지금 시각 기준). 미리보기는 집계하지 않아요.</p>
             <div className="mx-auto h-[720px] w-full max-w-[390px] overflow-y-auto rounded-[28px] border-[6px] border-foreground/85 bg-card">
-              <MoaPageView page={preview} now={now} linkBase={null} emptyHint="보이는 블록이 없어요. 왼쪽에서 블록을 추가해 주세요." />
+              <MoaPageView page={preview} now={now} linkBase={null} viewportHeight="708px" emptyHint="보이는 블록이 없어요. 왼쪽에서 블록을 추가해 주세요." />
             </div>
           </aside>
         </div>

@@ -25,17 +25,23 @@ export function MoaPageView({
   now,
   linkBase,
   emptyHint,
+  viewportHeight = "100svh",
 }: {
   page: MoaPageView;
   now: number;
   linkBase: string | null;
   /** 미리보기에서 보이는 블록이 없을 때 띄울 안내 */
   emptyHint?: string;
+  /** 배경 이미지를 붙여 둘 화면 높이. 공개 페이지는 화면 높이, 편집 미리보기는 틀 높이를 넘긴다. */
+  viewportHeight?: string;
 }) {
   const t = page.theme;
   const c = themeColors(t);
   const r = radiusPx(t.radius);
   const { main, auto } = visibleBlocks(page, now);
+  const hasImage = Boolean(t.backgroundImage);
+  // 배경 이미지 위에 바로 놓이는 글자(프로필 · 제목 블록 · 섹션 제목)는 배경색 판을 깔아 읽히게 한다.
+  const plate = hasImage ? "rounded-[var(--moa-card-r)] bg-[color-mix(in_srgb,var(--moa-bg)_72%,transparent)] backdrop-blur-sm" : "";
 
   const style = {
     "--moa-bg": t.background,
@@ -47,11 +53,9 @@ export function MoaPageView({
     "--moa-on-accent": c.onAccent,
     "--moa-btn-r": r.button,
     "--moa-card-r": r.card,
+    "--moa-vh": viewportHeight,
     fontFamily: FONT_STACK[t.font],
     backgroundColor: t.background,
-    backgroundImage: t.backgroundImage ? `url("${t.backgroundImage}")` : undefined,
-    backgroundSize: "cover",
-    backgroundPosition: "center",
     color: c.text,
   } as CSSProperties;
 
@@ -68,7 +72,7 @@ export function MoaPageView({
     switch (b.kind) {
       case "HEADING":
         return (
-          <div key={b.id} className="px-1 pt-4 text-center">
+          <div key={b.id} className={hasImage ? `mt-4 px-4 py-3 text-center ${plate}` : "px-1 pt-4 text-center"}>
             {b.title && <h2 className="text-lg font-bold">{b.title}</h2>}
             {b.subtitle && <p className="mt-1 text-sm whitespace-pre-line text-[var(--moa-muted)]">{b.subtitle}</p>}
           </div>
@@ -148,7 +152,9 @@ export function MoaPageView({
         const grid = b.data.layout === "grid";
         return (
           <section key={b.id} data-moa-block={b.id} className="pt-2">
-            <h2 className="mb-2 px-1 text-base font-bold">{b.title || "최근 소개한 상품"}</h2>
+            <h2 className={hasImage ? `mb-2 inline-block px-3 py-1 text-base font-bold ${plate}` : "mb-2 px-1 text-base font-bold"}>
+              {b.title || "최근 소개한 상품"}
+            </h2>
             <div className={grid ? "grid grid-cols-2 gap-2.5" : "grid gap-2.5"}>
               {auto.map((p) => (
                 <ProductCard key={p.id} b={p} href={href(p.id)} buttonClass={buttonClass} layout={grid ? "grid" : "list"} />
@@ -163,9 +169,17 @@ export function MoaPageView({
   const rendered = main.map(renderBlock).filter(Boolean);
 
   return (
-    <div style={style} className="min-h-full">
-      <div className="mx-auto flex w-full max-w-[480px] flex-col gap-3 px-4 pt-10 pb-12">
-        <header className="mb-2 flex flex-col items-center text-center">
+    <div style={style} className="min-h-[var(--moa-vh)]">
+      {/* 배경 이미지는 페이지 길이가 아니라 화면 높이에 맞춰 붙여 둔다 — 스크롤해도 그대로라 9:16 한 장으로 만들 수 있다.
+          배경색을 살짝 덮어 글자 대비를 지킨다. */}
+      {hasImage && (
+        <div aria-hidden className="pointer-events-none sticky top-0 -mb-[var(--moa-vh)] h-[var(--moa-vh)] overflow-hidden">
+          <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url("${t.backgroundImage}")` }} />
+          <div className="absolute inset-0 bg-[var(--moa-bg)] opacity-25" />
+        </div>
+      )}
+      <div className="relative mx-auto flex w-full max-w-[480px] flex-col gap-3 px-4 pt-10 pb-12">
+        <header className={`mb-2 flex flex-col items-center text-center ${hasImage ? `px-4 py-5 ${plate}` : ""}`}>
           {page.avatarUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={page.avatarUrl} alt="" className="size-24 rounded-full border border-[var(--moa-line)] object-cover" />
