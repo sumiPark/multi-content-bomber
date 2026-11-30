@@ -68,6 +68,8 @@ import {
 import { extractFirstFrame } from "@/lib/video/extract-frame";
 import { linkContentToMoa } from "@/app/(dashboard)/moa/actions";
 import { toast } from "@/components/ui/toast";
+import type { TemplateView } from "@/components/post-automations/types";
+import { AutomationBox, automationTargets, type WizardAutomations } from "./automation-box";
 import {
   EMPTY_MOA_LINK,
   MoaLinkBox,
@@ -134,6 +136,8 @@ interface UploadWizardProps {
   initialDraft?: WizardDraft | null;
   /** 모아링크 콘텐츠 연동(0065) — 계정 id → 그 계정 모아링크 페이지. 관리자 · 매니저가 아니면 null(칸을 숨김). */
   moaPages?: Record<string, MoaWizardPage> | null;
+  /** 댓글 · DM 자동화(0062) 템플릿. 관리자 · 매니저가 아니면 null(칸을 숨김). */
+  automationTemplates?: TemplateView[] | null;
 }
 
 // 이어서 할 땐 원본 파일이 없어 다시 검증할 수 없다 — 저장할 때의 검증 결과를 지금 고른 플랫폼만큼
@@ -173,6 +177,7 @@ export function UploadWizard({
   seriesOptions = [],
   initialDraft = null,
   moaPages = null,
+  automationTemplates = null,
 }: UploadWizardProps) {
   const router = useRouter();
   const draft = initialDraft;
@@ -269,6 +274,8 @@ export function UploadWizard({
   const [savingDraft, setSavingDraft] = useState(false);
   // 상품 연결 · 모아링크(0065). 임시 저장에는 넣지 않는다(이어서 할 때 다시 고른다).
   const [moaLink, setMoaLink] = useState<MoaLinkState>(EMPTY_MOA_LINK);
+  // 댓글 · DM 자동화(0062) — 계정 id → 설정. 임시 저장에는 넣지 않는다(이어서 할 때 다시 정한다).
+  const [automations, setAutomations] = useState<WizardAutomations>({});
   const [completing, setCompleting] = useState(false);
   // '완료' 재진입 잠금 — state 반영(다음 렌더)보다 먼저 걸린다. 성공하면 페이지를
   // 벗어날 때까지 잠긴 채로 둔다(실패 시에만 해제).
@@ -799,11 +806,17 @@ export function UploadWizard({
         };
       }
     }
+    const automationsByAccount = automationTemplates
+      ? Object.fromEntries(
+          automationTargets(automations, selectedAccounts).map(([a, v]) => [a.id, { config: v.config, productId: v.product?.id ?? null }]),
+        )
+      : {};
     const result = await createPublishJobsAction({
       contentId,
       accountIds: selectedAccountIds,
       scheduledFor,
       seriesByAccount,
+      ...(Object.keys(automationsByAccount).length ? { automationsByAccount } : {}),
       // 인스타에 사진을 올릴 때만 동의 여부를 콘텐츠에 남긴다 — 워커가 이 값을 보고 자르거나 멈춘다.
       ...(mediaType === "IMAGE" && selectedPlatforms.includes("INSTAGRAM")
         ? { igAutoFit }
@@ -815,6 +828,8 @@ export function UploadWizard({
       setError(result.error);
       return;
     }
+    // 등록은 됐지만 알릴 것(자동화를 못 켬 · 즉시 실행 트리거 실패 등)
+    if (result.note) toast(result.note, "risk");
     // 모아링크 연결 — 실패해도 발행 등록은 그대로 두고 알려 준다(모아링크 화면에서 직접 추가할 수 있다).
     if (moaTargets.length > 0) {
       const moa = await linkContentToMoa({
@@ -1092,6 +1107,17 @@ export function UploadWizard({
                 />
               ) : null
             }
+            automationSection={
+              automationTemplates ? (
+                <AutomationBox
+                  state={automations}
+                  onChange={setAutomations}
+                  accounts={selectedAccounts}
+                  templates={automationTemplates}
+                  disabled={completing}
+                />
+              ) : null
+            }
           />
         )}
       </section>
@@ -1118,6 +1144,11 @@ export function UploadWizard({
                   reveal: moaLink.reveal,
                   revealAt: moaLink.revealAt,
                 }
+            : undefined
+        }
+        automationSummary={
+          automationTemplates && selectedAccounts.some((a) => a.platform === "INSTAGRAM")
+            ? automationTargets(automations, selectedAccounts).map(([a]) => a.display_name ?? "(이름 없음)")
             : undefined
         }
       />
@@ -1193,6 +1224,7 @@ function WizardSummary({
   scheduleMode,
   scheduledAt,
   moaSummary,
+  automationSummary,
 }: {
   className?: string;
   step: number;
@@ -1207,6 +1239,8 @@ function WizardSummary({
   scheduledAt: string;
   /** undefined면 줄을 숨김(모아링크를 못 쓰는 역할), null이면 상품 연결 안 함 */
   moaSummary?: { products: number; pages: string[]; reveal: "POSTED" | "NOW" | "AT"; revealAt: string } | null;
+  /** undefined면 줄을 숨김(권한 없음 · 인스타 계정 없음). 켠 계정 이름 목록 */
+  automationSummary?: string[];
 }) {
   const captionPlatforms = captionPlatformCount(captions);
   const rows: Array<{ label: string; value: React.ReactNode }> = [
@@ -1293,6 +1327,22 @@ function WizardSummary({
                 </span>
               </>
             ),
+          },
+        ]),
+    ...(automationSummary === undefined
+      ? []
+      : [
+          {
+            label: "댓글 · DM",
+            value:
+              automationSummary.length === 0 ? (
+                <span className="text-faint">자동화 안 함</span>
+              ) : (
+                <>
+                  계정 {automationSummary.length}곳 · 게시되면 시작
+                  <span className="block text-xs text-muted-foreground">{automationSummary.map((n) => `@${n.replace(/^@/, "")}`).join(", ")}</span>
+                </>
+              ),
           },
         ]),
   ];
@@ -2410,6 +2460,7 @@ function Step5Schedule({
   onComplete,
   draftButton,
   moaSection,
+  automationSection,
 }: {
   scheduleMode: ScheduleMode;
   scheduledAt: string;
@@ -2429,6 +2480,8 @@ function Step5Schedule({
   draftButton: React.ReactNode;
   /** 상품 연결 · 모아링크 칸 (0065) */
   moaSection?: React.ReactNode;
+  /** 댓글 · DM 자동화 칸 (0062) */
+  automationSection?: React.ReactNode;
 }) {
   // 누른 빠른 시각 — 날짜를 직접 바꾸면 해제한다. (값 비교에 현재 시각이 필요 없게 따로 기억)
   const [quickHour, setQuickHour] = useState<number | null>(null);
@@ -2592,6 +2645,7 @@ function Step5Schedule({
         )}
 
         {moaSection}
+        {automationSection}
       </StepBody>
       <StepFooter>
         <div className="flex flex-wrap gap-2">

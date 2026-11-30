@@ -1,7 +1,9 @@
 import { redirect } from "next/navigation";
+import type { TemplateView } from "@/components/post-automations/types";
 import type { MoaWizardPage } from "@/components/upload/wizard/moa-link-box";
 import { UploadWizard } from "@/components/upload/wizard/upload-wizard";
 import { captionsSchema } from "@/lib/ai/caption-generator";
+import { configSchema } from "@/lib/post-automations/config";
 import { getCurrentProfile, getServerSupabase, getSessionUser } from "@/lib/auth";
 import { parseDraftState, type WizardDraft } from "@/lib/upload/draft";
 import { itemThumbs } from "@/lib/upload/media-kind";
@@ -197,6 +199,20 @@ export default async function UploadPage({
     }
   }
 
+  // 댓글 · DM 자동화(0062) — 관리자 · 매니저만. 설정 창의 템플릿 목록.
+  let automationTemplates: TemplateView[] | null = null;
+  if (profile.role === "ADMIN" || profile.role === "MANAGER") {
+    const { data: tpl } = await supabase
+      .from("post_automation_templates")
+      .select("id, name, config")
+      .is("deleted_at", null)
+      .order("created_at", { ascending: true });
+    automationTemplates = (tpl ?? []).flatMap((t) => {
+      const c = configSchema.safeParse(t.config);
+      return c.success ? [{ id: t.id, name: t.name, config: c.data }] : [];
+    });
+  }
+
   return (
     <main className="p-4 sm:p-6 space-y-6">
       <header>
@@ -221,6 +237,7 @@ export default async function UploadPage({
         presets={presetsRes.data ?? []}
         seriesOptions={seriesOptions}
         moaPages={moaPages}
+        automationTemplates={automationTemplates}
       />
     </main>
   );

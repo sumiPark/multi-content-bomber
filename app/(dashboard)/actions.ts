@@ -11,6 +11,12 @@ import {
 import type { CaptionAccount } from "@/lib/ai/prompts";
 import { triggerPublishRun } from "@/lib/github-dispatch";
 import { igFitPaths } from "@/lib/platforms/instagram-aspect";
+import {
+  checkWizardAutomations,
+  createWaitingAutomations,
+  wizardAutomationSchema,
+  type CheckedWizardAutomation,
+} from "@/lib/post-automations/wizard";
 import { TEXT_ONLY_PLATFORMS, type ContentPlatform } from "@/lib/platforms/types";
 import type { ContentRule } from "@/lib/rules/check";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -88,6 +94,8 @@ const createJobsInputSchema = z.object({
     .optional(),
   // 인스타 비율(4:5~1.91:1) 밖 사진을 발행 때 잘라 올려도 되는지(2026-11-20). 인스타에 사진을 올릴 때만 온다.
   igAutoFit: z.boolean().optional(),
+  // 댓글 · DM 자동화(0062) — 계정 id → 설정. 발행 작업과 같이 "발행 기다림"으로 만들고, 발행에 성공하면 시작한다.
+  automationsByAccount: z.record(z.string().uuid(), wizardAutomationSchema).optional(),
 });
 
 const createBlankInputSchema = z
@@ -936,6 +944,27 @@ export async function createPublishJobsAction(
     }
   }
 
+  // 댓글 · DM 자동화 — 발행 작업을 만들기 전에 검사한다(틀리면 발행도 등록하지 않는다). 관리자 · 매니저만.
+  const automationsByAccount = parsed.data.automationsByAccount ?? {};
+  let automationChecked: Map<string, CheckedWizardAutomation> | null = null;
+  let automationOrgId: string | null = null;
+  if (Object.keys(automationsByAccount).length > 0) {
+    const { data: profile } = await supabase.from("profiles").select("organization_id, role").eq("id", user.id).maybeSingle();
+    if (!profile?.organization_id || (profile.role !== "ADMIN" && profile.role !== "MANAGER")) {
+      return { ok: false, error: "댓글 · DM 자동화는 관리자 · 매니저만 켤 수 있어요. 자동화를 끄고 다시 완료해 주세요." };
+    }
+    const { data: named } = await supabase.from("social_accounts").select("id, display_name").in("id", targets.map((t) => t.id));
+    const nameById = new Map((named ?? []).map((n) => [n.id, n.display_name]));
+    const check = await checkWizardAutomations(
+      createServiceClient(),
+      automationsByAccount,
+      targets.map((t) => ({ ...t, display_name: nameById.get(t.id) ?? null })),
+    );
+    if (!check.ok) return { ok: false, error: check.error };
+    automationChecked = check.checked;
+    automationOrgId = profile.organization_id;
+  }
+
   // 인스타 사진 자동 맞춤 동의를 발행 등록 전에 콘텐츠에 남긴다 — 워커가 이 값을 보고 자르거나 멈춘다.
   if (parsed.data.igAutoFit !== undefined && content.media_type === "IMAGE") {
     const prev =
@@ -973,7 +1002,7 @@ export async function createPublishJobsAction(
       : {}),
   }));
 
-  const { error } = await supabase.from("publish_jobs").insert(jobs);
+  const { data: inserted, error } = await supabase.from("publish_jobs").insert(jobs).select("id, social_account_id");
   if (error) {
     // 23505 = unique_violation. 위 가드와 insert 사이에 같은 요청이 한 번 더 들어온
     // 경합 상황 — 먼저 들어간 배치가 이미 유효하므로 실패가 아니라 "추가 안 함"으로 본다.
@@ -986,6 +1015,26 @@ export async function createPublishJobsAction(
     }
     return { ok: false, error: error.message };
   }
+
+  // 자동화는 워커를 깨우기 전에 만든다 — 바로 올리기에서도 발행 성공 처리(lib/post-publish.ts)가 이 설정을 찾게.
+  // 실패해도 발행 등록은 그대로 두고 알려 준다(댓글 · DM 자동화 메뉴에서 게시물을 골라 켤 수 있다).
+  const notes: string[] = [];
+  if (automationChecked && automationChecked.size > 0 && automationOrgId) {
+    try {
+      const r = await createWaitingAutomations(createServiceClient(), {
+        organizationId: automationOrgId,
+        userId: user.id,
+        contentId: parsed.data.contentId,
+        jobs: inserted ?? [],
+        checked: automationChecked,
+      });
+      if (r.failed.length) notes.push(`댓글 · DM 자동화 ${r.failed.length}개는 켜지 못했어요(${r.failed[0]}). 게시된 뒤 댓글 · DM 자동화 메뉴에서 켜 주세요.`);
+    } catch (err) {
+      console.error("[createPublishJobs] 자동화 생성 실패:", err);
+      notes.push("댓글 · DM 자동화는 켜지 못했어요. 게시된 뒤 댓글 · DM 자동화 메뉴에서 켜 주세요.");
+    }
+  }
+  if (automationChecked && automationChecked.size > 0) revalidatePath("/post-automations");
 
   // 즉시 발행이면 GitHub Actions를 그 자리에서 깨운다(repository_dispatch → process-due).
   // 예약 발행이면 트리거하지 않는다 — 30분 cron sweep이 scheduled_for를 보고 처리한다.
@@ -1006,10 +1055,10 @@ export async function createPublishJobsAction(
       return {
         ok: true,
         count: jobs.length,
-        note: "발행 작업을 등록했어요. 즉시 실행 트리거에 실패해 잠시 후(최대 30분) 자동으로 게시됩니다.",
+        note: ["발행 작업을 등록했어요. 즉시 실행 트리거에 실패해 잠시 후(최대 30분) 자동으로 게시됩니다.", ...notes].join(" "),
       };
     }
   }
 
-  return { ok: true, count: jobs.length };
+  return { ok: true, count: jobs.length, ...(notes.length ? { note: notes.join(" ") } : {}) };
 }

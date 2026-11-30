@@ -65,7 +65,14 @@ import type { AutomationView, ProductView, TemplateView } from "./types";
 
 export type SettingsTarget =
   | { mode: "new"; post: RecentPost; product: ProductView | null }
-  | { mode: "edit"; automation: AutomationView; product: ProductView | null };
+  | { mode: "edit"; automation: AutomationView; product: ProductView | null }
+  // 콘텐츠 생성 마지막 단계 — 아직 게시물이 없어 저장하지 않고 설정만 돌려준다. 완료를 누르면 발행과 같이 "발행 기다림"으로 만든다.
+  | {
+      mode: "wizard";
+      config: AutomationConfig | null;
+      product: ProductView | null;
+      onConfirm: (config: AutomationConfig, product: ProductView | null) => void;
+    };
 
 type SectionKey = "first" | "trig" | "dm" | "reply" | "period";
 
@@ -105,10 +112,15 @@ export function SettingsModal({
   const router = useRouter();
   const isEdit = target.mode === "edit";
   const automation = isEdit ? target.automation : null;
-  const waiting = automation?.status === "WAITING";
+  const wizard = target.mode === "wizard";
+  const waiting = wizard || automation?.status === "WAITING";
 
   const [cfg, setCfg] = useState<AutomationConfig>(() =>
-    target.mode === "edit" ? structuredClone(target.automation.config) : defaultConfig("INSTAGRAM", { hasProduct: !!target.product }),
+    target.mode === "edit"
+      ? structuredClone(target.automation.config)
+      : target.mode === "wizard" && target.config
+        ? structuredClone(target.config)
+        : defaultConfig("INSTAGRAM", { hasProduct: !!target.product }),
   );
   const [product, setProduct] = useState<ProductView | null>(target.product);
   const [open, setOpen] = useState<Set<SectionKey>>(() => new Set(cfg.preset === "custom" ? ["first"] : []));
@@ -121,7 +133,7 @@ export function SettingsModal({
   const [tplName, setTplName] = useState<string | null>(null);
   // 켜는 날 — 새로 켜면 지금, 수정이면 처음 켠 날(발행 기다림이면 없음)
   const [start] = useState<Date | null>(() =>
-    automation ? (automation.startsAt ? new Date(automation.startsAt) : null) : new Date(),
+    automation ? (automation.startsAt ? new Date(automation.startsAt) : null) : wizard ? null : new Date(),
   );
   const [saving, startSaving] = useTransition();
   const [tplSaving, startTplSaving] = useTransition();
@@ -267,6 +279,11 @@ export function SettingsModal({
     }
     setFormError(null);
     setNotice(null);
+    if (target.mode === "wizard") {
+      target.onConfirm(c, product);
+      onSaved();
+      return;
+    }
     const input: SaveAutomationInput =
       target.mode === "edit"
         ? {
@@ -838,7 +855,7 @@ export function SettingsModal({
           </Button>
         )}
         <Button onClick={save} disabled={!anyOn || saving}>
-          {saving ? "저장 중…" : isEdit ? "저장" : "켜기"}
+          {saving ? "저장 중…" : isEdit || wizard ? "저장" : "켜기"}
         </Button>
       </div>
     </DialogShell>

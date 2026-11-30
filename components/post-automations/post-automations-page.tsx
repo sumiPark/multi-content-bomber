@@ -338,7 +338,7 @@ export function PostAutomationsPage({
 
       {account && settings && (
         <SettingsModal
-          key={settings.mode === "edit" ? settings.automation.id : settings.post.id}
+          key={settings.mode === "edit" ? settings.automation.id : settings.mode === "new" ? settings.post.id : "wizard"}
           target={settings}
           accountId={account.id}
           accountName={account.name}
