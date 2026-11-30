@@ -286,6 +286,21 @@ export function BlockList({
                 <Plus />
               </Button>
             )}
+            {b.kind === "AUTO_SECTION" && (
+              // 이 구역에는 상품 카드만 들어가서 메뉴 없이 바로 상품 추가 창을 연다
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="최근 소개한 상품에 추가"
+                title="최근 소개한 상품에 추가"
+                onClick={() => {
+                  setAdding(null);
+                  setForm({ mode: "add", kind: "PRODUCT", inAutoSection: true });
+                }}
+              >
+                <Plus />
+              </Button>
+            )}
             {b.inAutoSection && (
               <Button
                 variant="ghost"
@@ -352,9 +367,9 @@ export function BlockList({
     );
   };
 
-  const pick = (kind: Addable | "AUTO_PRODUCT", groupId: string | null) => {
+  const pick = (kind: Addable, groupId: string | null) => {
     setAdding(null);
-    setForm(kind === "AUTO_PRODUCT" ? { mode: "add", kind: "PRODUCT", inAutoSection: true } : { mode: "add", kind, groupId });
+    setForm({ mode: "add", kind, groupId });
   };
 
   const groupBox = (g: MoaBlockView) => {
@@ -468,7 +483,7 @@ export function BlockList({
                       )}
                       {auto.length === 0 && pendingLinks.length > 0 ? null : auto.length === 0 ? (
                         <p className="px-3 py-4 text-center text-xs text-muted-foreground">
-                          아직 상품이 없어요. 콘텐츠 연동을 붙이면 발행한 상품이 여기에 자동으로 쌓여요. 지금은 “블록 추가 → 최근 소개한 상품에 추가”로 직접 넣을 수 있어요.
+                          아직 상품이 없어요. 콘텐츠를 올릴 때 모아링크에 연결하면 여기에 자동으로 들어와요. 위 줄의 + 버튼으로 직접 넣을 수도 있어요.
                         </p>
                       ) : (
                         <div className="divide-y">
@@ -573,8 +588,8 @@ export function BlockList({
   );
 }
 
-/** 블록 추가 메뉴. 그룹의 + 버튼에서 열면 그룹 · 최근 소개한 상품은 빠진다. */
-function AddMenu({ groupId, onPick }: { groupId: string | null; onPick: (kind: Addable | "AUTO_PRODUCT", groupId: string | null) => void }) {
+/** 블록 추가 메뉴. 그룹의 + 버튼에서 열면 그룹은 빠진다. 최근 소개한 상품은 그 구역 줄의 + 버튼으로 넣는다. */
+function AddMenu({ groupId, onPick }: { groupId: string | null; onPick: (kind: Addable, groupId: string | null) => void }) {
   const kinds = groupId ? ADDABLE.filter((k) => k !== "GROUP") : ADDABLE;
   return (
     <div className="mt-1 w-60 rounded-lg border bg-card p-1 shadow-[0_8px_24px_rgb(16_24_40/.12),0_2px_6px_rgb(16_24_40/.08)]">
@@ -592,15 +607,6 @@ function AddMenu({ groupId, onPick }: { groupId: string | null; onPick: (kind: A
           </button>
         );
       })}
-      {!groupId && (
-        <button
-          type="button"
-          className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm hover:bg-muted"
-          onClick={() => onPick("AUTO_PRODUCT", null)}
-        >
-          <Sparkles className="size-4 text-ink-2" /> 최근 소개한 상품에 추가
-        </button>
-      )}
     </div>
   );
 }
