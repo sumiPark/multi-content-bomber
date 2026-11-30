@@ -44,9 +44,20 @@ export const socialItemSchema = z.object({
 });
 export type SocialItem = z.infer<typeof socialItemSchema>;
 
+// 링크 블록 스타일. 값이 없는 예전 블록은 이미지가 있으면 썸네일, 없으면 심플로 그린다(linkStyleOf).
+export const LINK_STYLES = ["thumb", "simple", "card", "background"] as const;
+export type LinkStyle = (typeof LINK_STYLES)[number];
+export const LINK_STYLE_LABEL: Record<LinkStyle, string> = { thumb: "썸네일", simple: "심플", card: "카드", background: "배경" };
+
+export function linkStyleOf(b: { data: BlockData; imageUrl: string | null }): LinkStyle {
+  return b.data.style ?? (b.imageUrl ? "thumb" : "simple");
+}
+
 // 블록 종류별 data 값
 export const blockDataSchema = z
   .object({
+    // LINK 스타일
+    style: z.enum(LINK_STYLES).optional(),
     // SOCIAL
     items: z.array(socialItemSchema).max(12).optional(),
     // AUTO_SECTION · 상품 묶음 표시 방식

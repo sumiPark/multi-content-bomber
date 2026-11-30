@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { AtSign, BookOpen, Globe, Mail, MessageCircle, Music2, Phone, Play, Store } from "lucide-react";
 import { formatPrice, visibleBlocks, type VisibleBlock } from "@/lib/moa/status";
 import { FONT_STACK, radiusPx, themeColors } from "@/lib/moa/theme";
-import { SOCIAL_LABEL, type MoaPageView, type SocialType } from "@/lib/moa/types";
+import { linkStyleOf, SOCIAL_LABEL, type MoaPageView, type SocialType } from "@/lib/moa/types";
 
 // 모아링크 공개 페이지 본문. 공개 주소(app/m/[slug])와 편집 화면 미리보기가 같이 쓴다.
 // 훅을 쓰지 않는 컴포넌트라 서버 · 클라이언트 어디서나 그린다. 방문 · 노출 · 클릭 기록은 MoaTracker가 따로 붙인다.
@@ -80,20 +80,55 @@ export function MoaPageView({
             {b.subtitle && <p className="mt-1 text-sm whitespace-pre-line text-[var(--moa-muted)]">{b.subtitle}</p>}
           </div>
         );
-      case "LINK":
+      case "LINK": {
+        const linkStyle = linkStyleOf(b);
+        // 카드 — 위에 가로 이미지(2:1), 아래에 이름 · 설명
+        if (linkStyle === "card" && b.imageUrl) {
+          return (
+            <Tap key={b.id} id={b.id} href={href(b.id)} className="block overflow-hidden rounded-[var(--moa-card-r)] border border-[var(--moa-line)] bg-[var(--moa-card)]">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={b.imageUrl} alt="" className="block aspect-[2/1] w-full object-cover" />
+              <span className="block px-4 py-3 text-center">
+                <span className="block text-base font-semibold">{b.title || "링크"}</span>
+                {b.subtitle && <span className="mt-0.5 block text-xs text-[var(--moa-muted)]">{b.subtitle}</span>}
+              </span>
+            </Tap>
+          );
+        }
+        // 배경 — 이미지를 버튼 배경으로 깔고 어둡게 덮은 뒤 흰 글자
+        if (linkStyle === "background" && b.imageUrl) {
+          return (
+            <Tap
+              key={b.id}
+              id={b.id}
+              href={href(b.id)}
+              className="relative flex min-h-20 items-center justify-center overflow-hidden rounded-[var(--moa-btn-r)] px-5 py-4 text-center text-white"
+            >
+              <span aria-hidden className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url("${b.imageUrl}")` }} />
+              <span aria-hidden className="absolute inset-0 bg-black/45" />
+              <span className="relative">
+                <span className="block text-base font-semibold">{b.title || "링크"}</span>
+                {b.subtitle && <span className="block text-xs opacity-85">{b.subtitle}</span>}
+              </span>
+            </Tap>
+          );
+        }
+        // 썸네일 · 심플 — 심플은 이미지를 올렸어도 보이지 않는다
+        const thumb = linkStyle === "thumb" ? b.imageUrl : null;
         return (
           <Tap key={b.id} id={b.id} href={href(b.id)} className={`flex min-h-14 items-center gap-3 rounded-[var(--moa-btn-r)] px-4 py-3 ${buttonClass}`}>
-            {b.imageUrl && (
+            {thumb && (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={b.imageUrl} alt="" className="size-10 shrink-0 rounded-[calc(var(--moa-btn-r)/2)] object-cover" />
+              <img src={thumb} alt="" className="size-10 shrink-0 rounded-[calc(var(--moa-btn-r)/2)] object-cover" />
             )}
             <span className="min-w-0 flex-1 text-center">
               <span className="block text-base font-semibold">{b.title || "링크"}</span>
               {b.subtitle && <span className="block text-xs opacity-75">{b.subtitle}</span>}
             </span>
-            {b.imageUrl && <span className="size-10 shrink-0" aria-hidden />}
+            {thumb && <span className="size-10 shrink-0" aria-hidden />}
           </Tap>
         );
+      }
       case "BANNER": {
         const gray = b.sale.kind === "gray";
         return (
@@ -307,8 +342,9 @@ function ProductCardInner({
   }
 
   return (
-    <Tap id={b.id} href={gray ? undefined : href} className="relative flex items-center gap-3 rounded-[var(--moa-card-r)] border border-[var(--moa-line)] bg-[var(--moa-card)] p-2.5">
-      <div className="relative size-20 shrink-0 overflow-hidden rounded-[calc(var(--moa-card-r)*0.6)] bg-[var(--moa-line)]">
+    // 360px 미만(아이폰 SE 등)에서는 사진 · 간격 · 버튼 여백을 줄여 상품 이름 자리를 넓힌다
+    <Tap id={b.id} href={gray ? undefined : href} className="relative flex items-center gap-2.5 rounded-[var(--moa-card-r)] border border-[var(--moa-line)] bg-[var(--moa-card)] p-2.5 min-[360px]:gap-3">
+      <div className="relative size-16 shrink-0 overflow-hidden rounded-[calc(var(--moa-card-r)*0.6)] bg-[var(--moa-line)] min-[360px]:size-20">
         {image ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={image} alt="" className={`size-full object-cover ${gray ? "opacity-50 grayscale" : ""}`} />
@@ -322,7 +358,7 @@ function ProductCardInner({
         {price && <p className="mt-1 text-sm font-bold tabular-nums">{price}</p>}
       </div>
       <span
-        className={`shrink-0 rounded-[var(--moa-btn-r)] px-3 py-2 text-xs font-semibold ${gray ? "bg-[var(--moa-line)] text-[var(--moa-muted)]" : buttonClass}`}
+        className={`shrink-0 rounded-[var(--moa-btn-r)] px-2.5 py-2 text-xs font-semibold min-[360px]:px-3 ${gray ? "bg-[var(--moa-line)] text-[var(--moa-muted)]" : buttonClass}`}
       >
         {button}
       </span>

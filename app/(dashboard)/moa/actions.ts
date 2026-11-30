@@ -343,6 +343,7 @@ function blockColumns(kind: MoaBlockKind, f: z.output<typeof blockFieldsSchema>)
     case "LINK":
       if (!url) return { error: "링크 주소를 넣어 주세요." };
       if (!f.title) return { error: "버튼에 보일 이름을 넣어 주세요." };
+      if ((f.data.style === "card" || f.data.style === "background") && !imageUrl) return { error: "카드 · 배경 스타일은 이미지를 올려 주세요." };
       break;
     case "BANNER":
       if (!imageUrl) return { error: "배너 이미지를 올려 주세요." };

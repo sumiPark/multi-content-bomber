@@ -11,7 +11,19 @@ import { Segmented } from "@/components/ui/segmented";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { SHOPS } from "@/lib/products/shops";
-import { BLOCK_KIND_LABEL, SOCIAL_LABEL, SOCIAL_TYPES, type MoaBlockKind, type MoaBlockView, type SocialItem } from "@/lib/moa/types";
+import {
+  BLOCK_KIND_LABEL,
+  LINK_STYLE_LABEL,
+  LINK_STYLES,
+  linkStyleOf,
+  SOCIAL_LABEL,
+  SOCIAL_TYPES,
+  type LinkStyle,
+  type MoaBlockKind,
+  type MoaBlockView,
+  type SocialItem,
+} from "@/lib/moa/types";
+import { cn } from "@/lib/utils";
 import { ImageField } from "./image-field";
 import { Modal } from "./modal";
 
@@ -74,6 +86,7 @@ export function BlockForm({
   const [endsAt, setEndsAt] = useState(toLocalInput(edit?.endsAt ?? null));
   const [buttonLabel, setButtonLabel] = useState(edit?.data.buttonLabel ?? "");
   const [layout, setLayout] = useState<"list" | "grid">(edit?.data.layout ?? "list");
+  const [linkStyle, setLinkStyle] = useState<LinkStyle>(edit ? linkStyleOf(edit) : "simple");
   const [items, setItems] = useState<SocialItem[]>(edit?.data.items ?? [{ type: "instagram", url: "" }]);
   const [picked, setPicked] = useState<Picked | null>(
     edit?.shopCode && edit.shopProductId
@@ -113,11 +126,16 @@ export function BlockForm({
       data: {
         ...(edit?.data ?? {}),
         ...(kind === "PRODUCT" || kind === "LINK" ? { buttonLabel: buttonLabel || undefined } : {}),
+        ...(kind === "LINK" ? { style: linkStyle } : {}),
         ...(kind === "AUTO_SECTION" ? { layout } : {}),
         ...(kind === "SOCIAL" ? { items: items.filter((i) => i.url.trim()) } : {}),
       },
     };
     start(async () => {
+      if (kind === "LINK" && (linkStyle === "card" || linkStyle === "background") && !imageUrl) {
+        setError("카드 · 배경 스타일은 이미지를 올려 주세요.");
+        return;
+      }
       if (kind === "PRODUCT" && useAlt && !alt) {
         setError("대체 상품을 골라 주세요. 쓰지 않으려면 체크를 풀어 주세요.");
         return;
@@ -185,10 +203,19 @@ export function BlockForm({
 
       {kind === "LINK" && (
         <>
+          <LinkStylePicker value={linkStyle} onChange={setLinkStyle} />
           <Field label="버튼 이름" value={title} onChange={setTitle} placeholder="예시: 카카오톡 채널 문의" />
           <Field label="주소" value={url} onChange={setUrl} placeholder="https://" />
           <Field label="작은 설명 (선택)" value={subtitle} onChange={setSubtitle} />
-          <ImageField label="작은 이미지 (선택)" value={imageUrl} onChange={setImageUrl} organizationId={organizationId} />
+          {linkStyle === "thumb" && (
+            <ImageField label="작은 이미지 (선택)" value={imageUrl} onChange={setImageUrl} organizationId={organizationId} hint="버튼 왼쪽에 작은 정사각형으로 보여요." />
+          )}
+          {linkStyle === "card" && (
+            <ImageField label="카드 이미지" value={imageUrl} onChange={setImageUrl} organizationId={organizationId} hint="가로 2:1 이미지를 권장해요(예: 1200×600). 위에 이미지, 아래에 버튼 이름이 보여요." />
+          )}
+          {linkStyle === "background" && (
+            <ImageField label="배경 이미지" value={imageUrl} onChange={setImageUrl} organizationId={organizationId} hint="버튼 전체에 깔리고 글자가 보이도록 어둡게 덮어요. 가로로 긴 이미지를 권장해요." />
+          )}
         </>
       )}
 
@@ -303,6 +330,74 @@ function Field({ label, value, onChange, placeholder }: { label: string; value: 
       <Label>{label}</Label>
       <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="placeholder:text-faint" />
     </div>
+  );
+}
+
+// 링크 스타일 고르기 — 칸마다 생김새를 작게 그려 보여 준다
+function LinkStylePicker({ value, onChange }: { value: LinkStyle; onChange: (v: LinkStyle) => void }) {
+  return (
+    <div className="space-y-1.5">
+      <p className="text-sm font-medium">스타일</p>
+      <div className="grid grid-cols-4 gap-2" role="radiogroup" aria-label="링크 스타일">
+        {LINK_STYLES.map((s) => {
+          const on = s === value;
+          return (
+            <button
+              key={s}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              onClick={() => onChange(s)}
+              className={cn("flex flex-col items-center gap-1.5 rounded-md border bg-card p-2 hover:bg-muted", on && "border-primary ring-1 ring-primary")}
+            >
+              <span className="grid h-10 w-full place-items-center rounded bg-surface-2">
+                <StyleSketch style={s} />
+              </span>
+              <span className={cn("text-xs", on ? "font-semibold text-foreground" : "text-muted-foreground")}>{LINK_STYLE_LABEL[s]}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function StyleSketch({ style }: { style: LinkStyle }) {
+  const line = "h-1 rounded-full bg-muted-foreground/50";
+  if (style === "thumb") {
+    return (
+      <span className="flex w-14 items-center gap-1 rounded bg-surface-3 p-1">
+        <span className="size-3.5 shrink-0 rounded-sm bg-muted-foreground/40" />
+        <span className="flex flex-1 flex-col gap-0.5">
+          <span className={line} />
+          <span className={cn(line, "w-2/3")} />
+        </span>
+      </span>
+    );
+  }
+  if (style === "simple") {
+    return (
+      <span className="flex w-14 flex-col items-center gap-0.5 rounded bg-surface-3 px-1 py-1.5">
+        <span className={cn(line, "w-3/4")} />
+        <span className={cn(line, "w-1/2")} />
+      </span>
+    );
+  }
+  if (style === "card") {
+    return (
+      <span className="flex w-12 flex-col overflow-hidden rounded bg-surface-3">
+        <span className="h-4 bg-muted-foreground/40" />
+        <span className="flex justify-center py-1">
+          <span className={cn(line, "w-3/4")} />
+        </span>
+      </span>
+    );
+  }
+  return (
+    <span className="flex h-6 w-14 flex-col items-center justify-center gap-0.5 rounded bg-[repeating-linear-gradient(135deg,var(--color-muted-foreground)_0_2px,transparent_2px_5px)] opacity-60">
+      <span className="h-1 w-3/4 rounded-full bg-foreground/70" />
+      <span className="h-1 w-1/2 rounded-full bg-foreground/70" />
+    </span>
   );
 }
 
