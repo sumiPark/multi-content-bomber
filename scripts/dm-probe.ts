@@ -133,6 +133,14 @@ async function main() {
     return;
   }
 
+  // 웹훅 구독 (comments · messages · messaging_postbacks) — 메시지는 보내지 않는다. 설정 저장 때도 앱이 같은 일을 한다.
+  if (cmd === "subscribe") {
+    const acc = await account(a1);
+    const r = await graph("POST", "/me/subscribed_apps", acc.token, { subscribed_fields: "comments,messages,messaging_postbacks" });
+    console.log(r.status, JSON.stringify(r.json, null, 2));
+    return;
+  }
+
   if (cmd === "send") {
     const kind = a3 as keyof typeof MESSAGES;
     if (!MESSAGES[kind]) throw new Error("형태는 text | button | quick 중 하나");
@@ -145,7 +153,27 @@ async function main() {
     return;
   }
 
-  console.log("명령: accounts | media <username> | comments <username> <mediaId> | subs <username> | send <username> <commentId> text|button|quick --yes");
+  // 두 단계 DM의 두 번째 메시지 — 상대가 빠른 답장을 누른 뒤(24시간 안) 받는 사람 id로 보낸다
+  if (cmd === "reply") {
+    const acc = await account(a1);
+    const message = {
+      attachment: {
+        type: "template",
+        payload: {
+          template_type: "button",
+          text: "[MCB 실측] 두 단계 형태의 두 번째 DM이에요. 요청하신 링크예요.",
+          buttons: [{ type: "web_url", url: "https://mcb.cuma.co.kr", title: "링크 열기" }],
+        },
+      },
+    };
+    console.log(`보낼 곳: @${acc.username} → 받는 사람 ${a2} · 두 단계 DM의 링크 메시지`);
+    if (!yes) return console.log("\n--yes 를 붙여야 실제로 보내요.");
+    const r = await graph("POST", `/${acc.igId}/messages`, acc.token, {}, { recipient: { id: a2 }, message });
+    console.log(`\n결과 ${r.status}:`, JSON.stringify(r.json, null, 2));
+    return;
+  }
+
+  console.log("명령: accounts | media <username> | comments <username> <mediaId> | subs <username> | subscribe <username> | send <username> <commentId> text|button|quick --yes | reply <username> <받는 사람 id> --yes");
 }
 
 main().catch((e) => {
