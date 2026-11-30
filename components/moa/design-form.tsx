@@ -13,6 +13,8 @@ import {
   BUTTON_STYLE_LABEL,
   FONT_KEYS,
   FONT_LABEL,
+  HEADER_STYLES,
+  HEADER_STYLE_LABEL,
   RADIUS_LABEL,
   RADIUS_STYLES,
   THEME_PRESETS,
@@ -68,6 +70,40 @@ export function DesignForm({
 
   return (
     <div className="space-y-4">
+      <Card>
+        <CardHeader>
+          <CardTitle>위쪽 모양</CardTitle>
+          <CardDescription>커버형은 맨 위에 가로 커버 이미지를 채워요. 커버 이미지가 없으면 가운데형으로 보여요.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <Row label="모양">
+            <Segmented ariaLabel="위쪽 모양" value={theme.header} onChange={(v) => set({ header: v })} options={HEADER_STYLES.map((v) => ({ value: v, label: HEADER_STYLE_LABEL[v] }))} />
+          </Row>
+          {theme.header === "cover" && (
+            <>
+              <ImageField
+                label="커버 이미지"
+                value={theme.coverImage}
+                onChange={(v) => set({ coverImage: v })}
+                organizationId={organizationId}
+                hint="1200×800 가로 이미지(3:2)를 권장해요. 폰 화면 폭에 꽉 차게 보여요."
+              />
+              <Row label="프로필 사진">
+                <Segmented
+                  ariaLabel="프로필 사진"
+                  value={theme.showAvatar ? "show" : "hide"}
+                  onChange={(v) => set({ showAvatar: v === "show" })}
+                  options={[
+                    { value: "show", label: "보이기" },
+                    { value: "hide", label: "숨기기" },
+                  ]}
+                />
+              </Row>
+            </>
+          )}
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader>
           <CardTitle>색</CardTitle>
@@ -172,7 +208,7 @@ export function DesignForm({
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <span className="w-14 text-sm font-medium">{label}</span>
+      <span className="w-20 text-sm font-medium">{label}</span>
       {children}
     </div>
   );

@@ -6,6 +6,9 @@ import { z } from "zod";
 export const BUTTON_STYLES = ["fill", "soft", "outline"] as const;
 export const RADIUS_STYLES = ["square", "round", "pill"] as const;
 export const FONT_KEYS = ["pretendard", "gowun-dodum", "nanum-myeongjo", "jua"] as const;
+export const HEADER_STYLES = ["center", "cover"] as const;
+export type HeaderStyle = (typeof HEADER_STYLES)[number];
+export const HEADER_STYLE_LABEL: Record<HeaderStyle, string> = { center: "가운데형", cover: "커버형" };
 
 export type ButtonStyle = (typeof BUTTON_STYLES)[number];
 export type RadiusStyle = (typeof RADIUS_STYLES)[number];
@@ -42,6 +45,11 @@ export const themeSchema = z.object({
   buttonStyle: z.enum(BUTTON_STYLES).default("fill"),
   radius: z.enum(RADIUS_STYLES).default("round"),
   font: z.enum(FONT_KEYS).default("pretendard"),
+  /** 위쪽 모양 — 가운데형(프로필이 가운데) · 커버형(맨 위 가로 커버 이미지). 커버 이미지가 없으면 가운데형으로 그린다. */
+  header: z.enum(HEADER_STYLES).default("center"),
+  coverImage: z.string().url().max(500).nullable().default(null),
+  /** 커버형에서 프로필 사진을 보일지. 가운데형은 항상 보인다. */
+  showAvatar: z.boolean().default(true),
 });
 export type MoaTheme = z.infer<typeof themeSchema>;
 

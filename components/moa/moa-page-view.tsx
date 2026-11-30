@@ -40,6 +40,9 @@ export function MoaPageView({
   const r = radiusPx(t.radius);
   const { main, auto } = visibleBlocks(page, now);
   const hasImage = Boolean(t.backgroundImage);
+  // 커버형은 커버 이미지가 있을 때만. 없으면 가운데형으로 그린다.
+  const cover = t.header === "cover" && t.coverImage ? t.coverImage : null;
+  const showAvatar = !cover || t.showAvatar;
   // 배경 이미지 위에 바로 놓이는 글자(프로필 · 제목 블록 · 섹션 제목)는 배경색 판을 깔아 읽히게 한다.
   const plate = hasImage ? "rounded-[var(--moa-card-r)] bg-[color-mix(in_srgb,var(--moa-bg)_72%,transparent)] backdrop-blur-sm" : "";
 
@@ -178,21 +181,45 @@ export function MoaPageView({
           <div className="absolute inset-0 bg-[var(--moa-bg)] opacity-25" />
         </div>
       )}
-      <div className="relative mx-auto flex w-full max-w-[480px] flex-col gap-3 px-4 pt-10 pb-12">
-        <header className={`mb-2 flex flex-col items-center text-center ${hasImage ? `px-4 py-5 ${plate}` : ""}`}>
-          {page.avatarUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={page.avatarUrl} alt="" className="size-24 rounded-full border border-[var(--moa-line)] object-cover" />
-          ) : (
-            <div className="grid size-24 place-items-center rounded-full bg-[var(--moa-card)] text-2xl font-bold">
-              {(page.title || page.slug).slice(0, 1)}
+      <div className={`relative mx-auto flex w-full max-w-[480px] flex-col gap-3 px-4 pb-12 ${cover ? "" : "pt-10"}`}>
+        {cover ? (
+          // 커버형 — 커버 이미지를 칸 폭 끝까지 채우고, 프로필 사진은 작게 아래 가장자리에 걸친다.
+          // 이름 · 소개는 커버 아래(배경색이나 배경 이미지 위)에 놓여, 배경 이미지가 있으면 판을 깐다.
+          <header className="mb-2 flex flex-col items-center text-center">
+            <div
+              role="img"
+              aria-label={`${page.title || page.slug} 커버 이미지`}
+              className="-mx-4 aspect-[3/2] self-stretch bg-[var(--moa-line)] bg-cover bg-center"
+              style={{ backgroundImage: `url("${cover}")` }}
+            />
+            {showAvatar && <Avatar page={page} className="relative -mt-[38px] size-[76px] border-4 border-[var(--moa-bg)] text-xl" />}
+            <div className={`flex flex-col items-center ${showAvatar ? "mt-2" : "mt-4"} ${hasImage ? `px-4 py-3 ${plate}` : ""}`}>
+              <h1 className="text-xl font-bold">{page.title || `@${page.slug}`}</h1>
+              {page.bio && <p className="mt-1.5 max-w-[360px] text-sm whitespace-pre-line text-[var(--moa-muted)]">{page.bio}</p>}
             </div>
-          )}
-          <h1 className="mt-3 text-xl font-bold">{page.title || `@${page.slug}`}</h1>
-          {page.bio && <p className="mt-1.5 max-w-[360px] text-sm whitespace-pre-line text-[var(--moa-muted)]">{page.bio}</p>}
-        </header>
+          </header>
+        ) : (
+          <header className={`mb-2 flex flex-col items-center text-center ${hasImage ? `px-4 py-5 ${plate}` : ""}`}>
+            {/* 가운데형은 예전 그대로 — 사진에만 얇은 테두리 */}
+            <Avatar page={page} className="size-24 text-2xl" imgClassName="border border-[var(--moa-line)]" />
+            <h1 className="mt-3 text-xl font-bold">{page.title || `@${page.slug}`}</h1>
+            {page.bio && <p className="mt-1.5 max-w-[360px] text-sm whitespace-pre-line text-[var(--moa-muted)]">{page.bio}</p>}
+          </header>
+        )}
         {rendered.length > 0 ? rendered : emptyHint ? <p className="py-10 text-center text-sm text-[var(--moa-muted)]">{emptyHint}</p> : null}
       </div>
+    </div>
+  );
+}
+
+function Avatar({ page, className, imgClassName = "" }: { page: MoaPageView; className: string; imgClassName?: string }) {
+  if (page.avatarUrl) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={page.avatarUrl} alt="" className={`shrink-0 rounded-full bg-[var(--moa-card)] object-cover ${className} ${imgClassName}`} />;
+  }
+  return (
+    <div className={`grid shrink-0 place-items-center rounded-full bg-[var(--moa-card)] font-bold ${className}`}>
+      {(page.title || page.slug).slice(0, 1)}
     </div>
   );
 }
