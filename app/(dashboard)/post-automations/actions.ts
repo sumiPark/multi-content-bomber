@@ -7,6 +7,8 @@ import { decryptToken } from "@/lib/crypto";
 import { InstagramApiError, listInstagramMedia } from "@/lib/platforms/instagram-comments";
 import { subscribeAccountWebhooks } from "@/lib/platforms/instagram-messages";
 import { YouTubeApiError, listRecentVideos } from "@/lib/platforms/youtube-comments";
+import { TikTokBusinessError, listVideos as listTikTokVideos } from "@/lib/platforms/tiktok-business";
+import { TokenExpiredError } from "@/lib/platforms/types";
 import {
   configSchema,
   normalizeForPlatform,
@@ -56,6 +58,8 @@ async function authorize(): Promise<Auth | { error: string }> {
 }
 
 function toMessage(err: unknown): string {
+  if (err instanceof TikTokBusinessError && err.code === 40130) return "틱톡 댓글 권한이 없어요. 계정 연동에서 틱톡 계정을 다시 연결해 주세요.";
+  if (err instanceof TokenExpiredError) return "계정 연결이 끊겼어요. 계정 연동에서 다시 연결해 주세요.";
   if (err instanceof YouTubeApiError) {
     if (err.kind === "TOKEN") return "유튜브 연결이 끊겼어요. 계정 연동에서 다시 연결해 주세요.";
     if (err.kind === "PERMISSION") return "유튜브 댓글 권한이 없어요. 계정 연동에서 유튜브 채널을 다시 연결해 주세요.";
@@ -110,7 +114,7 @@ export async function listRecentPosts(socialAccountId: string): Promise<ActionRe
   const service = createServiceClient();
   const account = await loadOwnAccount(service, auth, socialAccountId);
   if (!account) return { ok: false, error: "계정을 찾을 수 없어요." };
-  if (account.platform !== "INSTAGRAM" && account.platform !== "YOUTUBE") return { ok: false, error: "인스타그램 · 유튜브 계정만 켤 수 있어요." };
+  if (!["INSTAGRAM", "YOUTUBE", "TIKTOK"].includes(account.platform)) return { ok: false, error: "인스타그램 · 유튜브 · 틱톡 계정만 켤 수 있어요." };
   if (account.disconnected_at || !account.is_active || !account.access_token_encrypted) {
     return { ok: false, error: "계정 연결이 끊겼어요. 계정 연동에서 다시 연결해 주세요." };
   }
@@ -127,6 +131,19 @@ export async function listRecentPosts(socialAccountId: string): Promise<ActionRe
         previewUrl: v.thumbnailUrl,
         timestamp: v.publishedAt,
         commentsCount: null,
+        mediaType: "VIDEO",
+      }));
+    } else if (account.platform === "TIKTOK") {
+      // 틱톡 토큰은 하루짜리 — 엔진과 같은 방식으로 갱신해서 쓴다
+      const auth2 = await loadAccount(service, account.id);
+      const videos = await listTikTokVideos(auth2.token, account.platform_account_id, ["item_id", "create_time", "thumbnail_url", "share_url", "caption", "comments"], 30);
+      items = videos.map((v) => ({
+        id: String(v.item_id),
+        caption: v.caption ?? null,
+        permalink: v.share_url ?? null,
+        previewUrl: v.thumbnail_url ?? null,
+        timestamp: v.create_time ? new Date(v.create_time * 1000).toISOString() : new Date(0).toISOString(),
+        commentsCount: typeof v.comments === "number" ? v.comments : null,
         mediaType: "VIDEO",
       }));
     } else {
@@ -243,7 +260,7 @@ export async function saveAutomation(input: SaveAutomationInput): Promise<Action
   const account = await loadOwnAccount(service, auth, v.socialAccountId);
   if (!account) return { ok: false, error: "계정을 찾을 수 없어요." };
   const platform = account.platform as AutomationPlatform;
-  if (platform !== "INSTAGRAM" && platform !== "YOUTUBE") return { ok: false, error: "인스타그램 · 유튜브 계정만 켤 수 있어요." };
+  if (!["INSTAGRAM", "YOUTUBE", "TIKTOK"].includes(platform)) return { ok: false, error: "인스타그램 · 유튜브 · 틱톡 계정만 켤 수 있어요." };
   if (!v.platformPostId && !v.publishJobId) return { ok: false, error: "게시물을 골라 주세요." };
 
   const config: AutomationConfig = normalizeForPlatform(v.config, platform);

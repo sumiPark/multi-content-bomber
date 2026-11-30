@@ -107,8 +107,8 @@ export function SettingsModal({
   target: SettingsTarget;
   accountId: string;
   accountName: string | null;
-  /** 유튜브는 DM이 없어 첫 댓글 · 답글만 (DM 칸을 숨긴다) */
-  platform?: "INSTAGRAM" | "YOUTUBE";
+  /** 유튜브 · 틱톡은 DM이 없어 첫 댓글 · 답글만 (DM 칸을 숨긴다) */
+  platform?: "INSTAGRAM" | "YOUTUBE" | "TIKTOK";
   templates: TemplateView[];
   onClose: () => void;
   onSaved: () => void;
@@ -119,7 +119,9 @@ export function SettingsModal({
   const wizard = target.mode === "wizard";
   const waiting = wizard || automation?.status === "WAITING";
 
-  const yt = platform === "YOUTUBE";
+  // yt = DM이 없는 플랫폼(유튜브 · 틱톡)
+  const yt = platform !== "INSTAGRAM";
+  const pfName = platform === "YOUTUBE" ? "유튜브" : platform === "TIKTOK" ? "틱톡" : "인스타";
   const [cfg, setCfg] = useState<AutomationConfig>(() =>
     normalizeForPlatform(
       target.mode === "edit"
@@ -521,7 +523,7 @@ export function SettingsModal({
                 </Button>
               </div>
             )}
-            <Hint>{"{키워드}"}는 2번 반응할 댓글의 첫 키워드로 바뀌어요. 키워드를 고치면 문구도 같이 바뀌어요. 댓글 고정은 {yt ? "유튜브" : "인스타"}에서 직접 해 주세요.</Hint>
+            <Hint>{"{키워드}"}는 2번 반응할 댓글의 첫 키워드로 바뀌어요. 키워드를 고치면 문구도 같이 바뀌어요. 댓글 고정은 {pfName}에서 직접 해 주세요.</Hint>
           </Section>
 
           {/* 2. 반응할 댓글 */}
@@ -608,7 +610,7 @@ export function SettingsModal({
             )}
           </Section>
 
-          {/* 3. DM 보내기 — 유튜브는 DM이 없다 */}
+          {/* 3. DM 보내기 — 유튜브 · 틱톡은 DM이 없다 */}
           {!yt && (
           <Section
             no={3}

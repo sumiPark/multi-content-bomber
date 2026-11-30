@@ -29,6 +29,14 @@ import {
   replyToVideoComment,
 } from "@/lib/platforms/youtube-comments";
 import { youtube } from "@/lib/platforms/youtube";
+import { tiktok } from "@/lib/platforms/tiktok";
+import {
+  TikTokBusinessError,
+  createVideoComment as createTikTokComment,
+  listVideoComments as listTikTokComments,
+  replyToVideoComment as replyToTikTokComment,
+} from "@/lib/platforms/tiktok-business";
+import { RateLimitedError, TokenExpiredError } from "@/lib/platforms/types";
 import type { createServiceClient } from "@/lib/supabase/service";
 import type { Database, Json } from "@/types/database";
 import {
@@ -52,6 +60,8 @@ export type EventRow = Database["public"]["Tables"]["post_automation_events"]["R
 export const DEFAULT_LIMITS = { hourly: 40, daily: 200 };
 // 유튜브는 답글 · 첫 댓글 하나가 50 units — 일일 할당량(10,000, 업로드 1회 1,600)을 프로젝트 전체가 같이 쓰므로 낮게.
 export const YOUTUBE_DEFAULT_LIMITS = { hourly: 10, daily: 40 };
+// 틱톡은 같은 답글이 몰리면 스팸으로 보일 수 있어 인스타보다 낮게(시범 결과로 조정).
+export const TIKTOK_DEFAULT_LIMITS = { hourly: 20, daily: 100 };
 // 두 단계: 빠른 답장 payload 앞머리. 뒤에 기록 id가 붙는다.
 export const QUICK_PAYLOAD_PREFIX = "MCBPA:";
 const MAX_ATTEMPTS = 3;
@@ -113,13 +123,15 @@ export function loadAccount(service: Service, socialAccountId: string): Promise<
       username: a.display_name?.replace(/^@/, "") ?? null,
     };
 
-    if (a.platform === "YOUTUBE") {
+    if (a.platform === "YOUTUBE" || a.platform === "TIKTOK") {
+      const label = a.platform === "YOUTUBE" ? "유튜브" : "틱톡";
       let token = decryptToken(a.access_token_encrypted);
       let expiresAt = a.token_expires_at ? new Date(a.token_expires_at).getTime() : null;
       if (expiresAt !== null && expiresAt - Date.now() < TOKEN_BUFFER_MS) {
-        if (!a.refresh_token_encrypted) throw new PostAutomationError("유튜브 토큰이 만료됐어요. 계정 연동에서 다시 연결해 주세요.");
+        if (!a.refresh_token_encrypted) throw new PostAutomationError(`${label} 토큰이 만료됐어요. 계정 연동에서 다시 연결해 주세요.`);
         // 발행 워커(ensureFreshToken)와 같은 방식 — 새 토큰을 암호화해 저장한다
-        const r = await youtube.refreshToken(decryptToken(a.refresh_token_encrypted));
+        const adapter = a.platform === "YOUTUBE" ? youtube : tiktok;
+        const r = await adapter.refreshToken(decryptToken(a.refresh_token_encrypted));
         token = r.accessToken;
         expiresAt = r.expiresAt ? r.expiresAt.getTime() : null;
         await service
@@ -133,10 +145,10 @@ export function loadAccount(service: Service, socialAccountId: string): Promise<
           .eq("id", a.id);
       }
       entry.until = expiresAt !== null ? expiresAt - TOKEN_BUFFER_MS : Date.now() + 30 * 60_000;
-      return { ...base, platform: "YOUTUBE", token, ownIds: new Set<string>([a.platform_account_id]) } satisfies AccountAuth;
+      return { ...base, platform: a.platform, token, ownIds: new Set<string>([a.platform_account_id]) } satisfies AccountAuth;
     }
 
-    if (a.platform !== "INSTAGRAM") throw new PostAutomationError("인스타그램 · 유튜브 계정만 보낼 수 있어요.");
+    if (a.platform !== "INSTAGRAM") throw new PostAutomationError("인스타그램 · 유튜브 · 틱톡 계정만 보낼 수 있어요.");
     const token = decryptToken(a.access_token_encrypted);
     const ownIds = new Set<string>([a.platform_account_id]);
     try {
@@ -228,7 +240,7 @@ export async function loadLimits(service: Service, socialAccountId: string, plat
     .select("hourly_limit, daily_limit")
     .eq("social_account_id", socialAccountId)
     .maybeSingle();
-  const d = platform === "YOUTUBE" ? YOUTUBE_DEFAULT_LIMITS : DEFAULT_LIMITS;
+  const d = platform === "YOUTUBE" ? YOUTUBE_DEFAULT_LIMITS : platform === "TIKTOK" ? TIKTOK_DEFAULT_LIMITS : DEFAULT_LIMITS;
   return { hourly: data?.hourly_limit ?? d.hourly, daily: data?.daily_limit ?? d.daily };
 }
 
@@ -276,6 +288,8 @@ export interface IncomingComment {
   username: string | null;
   timestamp: string | null;
   parentId: string | null;
+  /** 플랫폼이 "우리 계정 댓글"이라고 알려 준 경우 (틱톡 owner) */
+  own?: boolean;
 }
 
 export type CommentSource = "WEBHOOK" | "POLL" | "BACKFILL";
@@ -320,6 +334,7 @@ export async function handleIncomingComment(
   };
 
   const own =
+    comment.own === true ||
     (comment.fromId && account.ownIds.has(comment.fromId)) ||
     (!!comment.username && !!account.username && comment.username.replace(/^@/, "") === account.username);
   if (own) {
@@ -548,15 +563,17 @@ export async function processEvent(service: Service, eventId: string, opts: { fo
           const res =
             account.platform === "YOUTUBE"
               ? await replyToVideoComment(account.token, ev.comment_id, rendered)
-              : await replyToComment(ev.comment_id, rendered, account.token);
+              : account.platform === "TIKTOK"
+                ? await replyToTikTokComment(account.token, account.platformAccountId, automation.platform_post_id ?? "", ev.comment_id, rendered)
+                : await replyToComment(ev.comment_id, rendered, account.token);
           await service.from("post_automation_events").update({
             reply_status: "SENT", reply_id: res.id, reply_text: rendered, reply_sent_at: nowIso(), reply_error: null, locked_at: null,
           }).eq("id", ev.id);
         } catch (e) {
-          const api = e instanceof InstagramApiError || e instanceof YouTubeApiError ? e : null;
+          const api = e instanceof InstagramApiError || e instanceof YouTubeApiError ? e : tiktokKind(e) ? { kind: tiktokKind(e)! } : null;
           const retry = api && (api.kind === "RATE_LIMIT" || api.kind === "BLOCKED") && (fresh.attempts ?? 0) < MAX_ATTEMPTS;
           // 유튜브 할당량 초과는 자정(태평양 시간)에 풀린다 — 1시간 뒤 다시
-          const retryMs = api instanceof YouTubeApiError ? 60 * 60_000 : 15 * 60_000;
+          const retryMs = e instanceof YouTubeApiError ? 60 * 60_000 : 15 * 60_000;
           if (api && (api.kind === "TOKEN" || api.kind === "PERMISSION")) {
             await service.from("post_automations").update({ status: "PAUSED", paused_reason: "ACCOUNT" }).eq("id", automation.id);
           }
@@ -575,7 +592,19 @@ export async function processEvent(service: Service, eventId: string, opts: { fo
   return dmJustSent ? "보냄" : "답글 처리";
 }
 
+// 틱톡 오류를 인스타 · 유튜브와 같은 갈래로 — 40130 = 권한 없음(다시 연결)
+function tiktokKind(e: unknown): "TOKEN" | "PERMISSION" | "RATE_LIMIT" | "OTHER" | null {
+  if (e instanceof TokenExpiredError) return "TOKEN";
+  if (e instanceof RateLimitedError) return "RATE_LIMIT";
+  if (e instanceof TikTokBusinessError) return e.code === 40130 ? "PERMISSION" : "OTHER";
+  return null;
+}
+
 function replyErrorText(e: unknown): string {
+  const tk = tiktokKind(e);
+  if (tk === "PERMISSION") return "틱톡 댓글 권한이 없어요. 계정 연동에서 틱톡 계정을 다시 연결해 주세요.";
+  if (tk === "TOKEN") return "틱톡 연결이 끊겼어요. 계정 연동에서 다시 연결해 주세요.";
+  if (tk === "RATE_LIMIT") return "틱톡 호출 한도를 넘었어요.";
   if (e instanceof YouTubeApiError) {
     if (e.kind === "PERMISSION") return "유튜브 댓글 권한이 없어요. 계정 연동에서 유튜브 채널을 다시 연결해 주세요.";
     if (e.kind === "TOKEN") return "유튜브 연결이 끊겼어요. 계정 연동에서 다시 연결해 주세요.";
@@ -647,7 +676,9 @@ export async function postFirstComment(service: Service, automationId: string): 
     const res =
       account.platform === "YOUTUBE"
         ? await postVideoComment(account.token, a.platform_post_id!, text)
-        : await postMediaComment(a.platform_post_id!, text, account.token);
+        : account.platform === "TIKTOK"
+          ? await createTikTokComment(account.token, account.platformAccountId, a.platform_post_id!, text)
+          : await postMediaComment(a.platform_post_id!, text, account.token);
     await service.from("post_automations").update({ first_comment_id: res.id, first_comment_error: null }).eq("id", a.id);
     return "첫 댓글 등록";
   } catch (e) {
@@ -664,11 +695,43 @@ export async function pollAutomation(service: Service, automation: AutomationRow
   const cfg = parseConfig(automation.config);
   const needBackfill = cfg.period.backfill && !automation.backfill_done_at;
   const newEvents: string[] = [];
-  if (!automation.platform_post_id || (automation.platform !== "INSTAGRAM" && automation.platform !== "YOUTUBE")) {
+  if (!automation.platform_post_id || !["INSTAGRAM", "YOUTUBE", "TIKTOK"].includes(automation.platform)) {
     await service.from("post_automations").update({ last_polled_at: nowIso() }).eq("id", automation.id);
     return { newEvents };
   }
   const account = await loadAccount(service, automation.social_account_id);
+
+  // 틱톡 — 웹훅이 없어 여기가 유일한 입구. 정렬이 안 돼 끝까지 읽고 시각으로 거른다.
+  if (automation.platform === "TIKTOK") {
+    const since = needBackfill
+      ? Date.now() - PRIVATE_REPLY_WINDOW_DAYS * DAY_MS
+      : automation.starts_at ? new Date(automation.starts_at).getTime() : 0;
+    let comments;
+    try {
+      comments = await listTikTokComments(account.token, account.platformAccountId, automation.platform_post_id);
+    } catch (e) {
+      const k = tiktokKind(e);
+      if (k === "TOKEN" || k === "PERMISSION") {
+        await service.from("post_automations").update({ status: "PAUSED", paused_reason: "ACCOUNT" }).eq("id", automation.id);
+      }
+      throw new Error(replyErrorText(e));
+    }
+    for (const c of comments) {
+      const at = c.create_time !== undefined ? new Date(Number(c.create_time) * 1000) : null;
+      if (c.parent_comment_id || !at || at.getTime() < since) continue;
+      const id = await handleIncomingComment(service, automation, {
+        id: c.comment_id, text: c.text ?? "", fromId: c.user_id ?? null, username: c.username ?? null,
+        timestamp: at.toISOString(), parentId: null, own: c.owner === true,
+      }, needBackfill ? "BACKFILL" : "POLL");
+      if (id) newEvents.push(id);
+    }
+    await service.from("post_automations").update({
+      last_polled_at: nowIso(),
+      last_comment_count: comments.length,
+      ...(needBackfill ? { backfill_done_at: nowIso() } : {}),
+    }).eq("id", automation.id);
+    return { newEvents };
+  }
 
   // 유튜브 — 웹훅이 없어 여기가 유일한 입구. 최근 순으로 읽다가 켠 시각(또는 7일) 전 댓글이 나오면 멈춘다(1쪽 1 unit).
   if (automation.platform === "YOUTUBE") {

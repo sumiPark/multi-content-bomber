@@ -36,12 +36,12 @@ export async function checkWizardAutomations(
     // 1단계에서 뺀 계정의 설정은 쓰지 않는다
     if (!account) continue;
     const name = account.display_name
-      ? account.platform === "YOUTUBE"
-        ? account.display_name
-        : `@${account.display_name.replace(/^@/, "")}`
+      ? account.platform === "INSTAGRAM"
+        ? `@${account.display_name.replace(/^@/, "")}`
+        : account.display_name
       : "계정";
-    if (account.platform !== "INSTAGRAM" && account.platform !== "YOUTUBE") {
-      return { ok: false, error: `${name}: 댓글 · DM 자동화는 인스타그램 · 유튜브 계정만 켤 수 있어요.` };
+    if (!["INSTAGRAM", "YOUTUBE", "TIKTOK"].includes(account.platform)) {
+      return { ok: false, error: `${name}: 댓글 · DM 자동화는 인스타그램 · 유튜브 · 틱톡 계정만 켤 수 있어요.` };
     }
     const platform = account.platform as AutomationPlatform;
     const config = normalizeForPlatform(item.config, platform);

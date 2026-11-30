@@ -52,12 +52,22 @@ export interface TemplateView {
   config: AutomationConfig;
 }
 
+export type AutomationPlatformView = "INSTAGRAM" | "YOUTUBE" | "TIKTOK";
+
+/** 화면에 보일 계정 이름 — 인스타는 @아이디, 유튜브 · 틱톡은 이름 그대로 */
+export function accountLabel(platform: AutomationPlatformView, name: string | null): string {
+  if (platform === "INSTAGRAM") return `@${(name ?? "이름 없음").replace(/^@/, "")}`;
+  return name ?? "이름 없음";
+}
+
+export const PLATFORM_NAME: Record<AutomationPlatformView, string> = { INSTAGRAM: "인스타", YOUTUBE: "유튜브", TIKTOK: "틱톡" };
+
 export interface AccountView {
   id: string;
   name: string | null;
-  platform: "INSTAGRAM" | "YOUTUBE";
+  platform: AutomationPlatformView;
   isActive: boolean;
-  /** 유튜브 — 댓글 권한(force-ssl) 없이 연결돼 다시 연결해야 하는지 */
+  /** 유튜브 · 틱톡 — 댓글 권한 없이 연결돼 다시 연결해야 하는지 */
   needsCommentScope: boolean;
   /** 진행 중 탭(ACTIVE · PAUSED · WAITING) 설정 수 */
   liveCount: number;

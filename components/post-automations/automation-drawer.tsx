@@ -68,7 +68,7 @@ export function AutomationDrawer({
 }: {
   automation: AutomationView;
   accountName: string | null;
-  platform: "INSTAGRAM" | "YOUTUBE";
+  platform: "INSTAGRAM" | "YOUTUBE" | "TIKTOK";
   product: ProductView | null;
   initialFilter: EventFilter;
   canManage: boolean;
@@ -173,7 +173,7 @@ export function AutomationDrawer({
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <PlatformIcon platform={platform} size={16} />
               <span className="truncate">
-                {platform === "YOUTUBE" ? accountName : `@${(accountName ?? "").replace(/^@/, "")}`}
+                {platform === "INSTAGRAM" ? `@${(accountName ?? "").replace(/^@/, "")}` : accountName}
                 {a.postedAt && (
                   <>
                     {" "}

@@ -29,10 +29,10 @@ interface BoxAccount {
   display_name: string | null;
 }
 
-const canAutomate = (a: BoxAccount) => a.platform === "INSTAGRAM" || a.platform === "YOUTUBE";
-const nameOf = (a: BoxAccount) => (a.platform === "YOUTUBE" ? (a.display_name ?? "(이름 없음)") : `@${(a.display_name ?? "(이름 없음)").replace(/^@/, "")}`);
+const canAutomate = (a: BoxAccount) => a.platform === "INSTAGRAM" || a.platform === "YOUTUBE" || a.platform === "TIKTOK";
+const nameOf = (a: BoxAccount) => (a.platform === "INSTAGRAM" ? `@${(a.display_name ?? "(이름 없음)").replace(/^@/, "")}` : (a.display_name ?? "(이름 없음)"));
 
-/** 완료 때 보낼 설정 — 지금 고른 인스타 · 유튜브 계정 것만 */
+/** 완료 때 보낼 설정 — 지금 고른 인스타 · 유튜브 · 틱톡 계정 것만 */
 export function automationTargets(state: WizardAutomations, accounts: BoxAccount[]): Array<[BoxAccount, WizardAutomation]> {
   return accounts.filter((a) => canAutomate(a) && state[a.id]).map((a) => [a, state[a.id]]);
 }
@@ -88,8 +88,8 @@ export function AutomationBox({
                 <p className={cn("text-xs", cfg ? "text-ink-2" : "text-muted-foreground")}>
                   {cfg
                     ? `${templateSummary(cfg.config)}${cfg.product ? ` · ${cfg.product.name}` : ""}`
-                    : a.platform === "YOUTUBE"
-                      ? "첫 댓글 · 키워드 답글을 달 수 있어요. 유튜브는 DM이 없어요."
+                    : a.platform !== "INSTAGRAM"
+                      ? `첫 댓글 · 키워드 답글을 달 수 있어요. ${a.platform === "YOUTUBE" ? "유튜브" : "틱톡"}는 DM이 없어요.`
                       : "첫 댓글 · 키워드 답글 · DM을 보낼 수 있어요."}
                 </p>
               </div>
@@ -123,7 +123,7 @@ export function AutomationBox({
         })}
       </ul>
 
-      {others > 0 && <p className="text-xs text-muted-foreground">틱톡 · 스레드 계정은 아직 켤 수 없어요.</p>}
+      {others > 0 && <p className="text-xs text-muted-foreground">스레드 계정은 아직 켤 수 없어요.</p>}
       {onCount > 0 && (
         <p className="text-xs text-muted-foreground">
           인포크링크 같은 다른 서비스의 자동 DM도 이 게시물에 켜면 같은 댓글에 두 번 반응해요. 한쪽만 켜 주세요.
@@ -141,7 +141,7 @@ export function AutomationBox({
           }}
           accountId={editingAccount.id}
           accountName={editingAccount.display_name}
-          platform={editingAccount.platform === "YOUTUBE" ? "YOUTUBE" : "INSTAGRAM"}
+          platform={editingAccount.platform === "THREADS" ? "INSTAGRAM" : editingAccount.platform}
           templates={templates}
           onClose={() => setEditing(null)}
           onSaved={() => setEditing(null)}

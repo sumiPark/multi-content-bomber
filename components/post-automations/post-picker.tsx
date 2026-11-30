@@ -19,11 +19,12 @@ export function PostPicker({
   open: boolean;
   accountId: string;
   accountName: string | null;
-  platform: "INSTAGRAM" | "YOUTUBE";
+  platform: "INSTAGRAM" | "YOUTUBE" | "TIKTOK";
   onClose: () => void;
   onPick: (post: RecentPost) => Promise<void> | void;
 }) {
-  const yt = platform === "YOUTUBE";
+  const yt = platform !== "INSTAGRAM";
+  const pf = platform === "YOUTUBE" ? "유튜브" : "틱톡";
   return (
     <DialogShell open={open} onClose={onClose} label="게시물 고르기" widthClass="w-[min(760px,calc(100vw-24px))]">
       <DialogHeader
@@ -33,7 +34,7 @@ export function PostPicker({
         onClose={onClose}
       />
       {/* 열 때마다 새로 마운트돼 최신 목록을 다시 조회한다 */}
-      <PickerBody key={accountId} accountId={accountId} source={yt ? "유튜브에서 최근 영상을" : "인스타그램에서 최근 게시물을"} onPick={onPick} />
+      <PickerBody key={accountId} accountId={accountId} source={yt ? `${pf}에서 최근 영상을` : "인스타그램에서 최근 게시물을"} onPick={onPick} />
     </DialogShell>
   );
 }

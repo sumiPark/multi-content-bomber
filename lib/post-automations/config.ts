@@ -17,7 +17,9 @@ export const MAX_KEYWORDS = 20;
 export const PRIVATE_REPLY_WINDOW_DAYS = 7;
 export const PERIOD_PRESETS = [7, 14, 30] as const;
 
-export type AutomationPlatform = "INSTAGRAM" | "YOUTUBE";
+export type AutomationPlatform = "INSTAGRAM" | "YOUTUBE" | "TIKTOK";
+/** DM을 보낼 수 있는 플랫폼 — 유튜브는 DM이 없고, 틱톡은 댓글 단 사람에게 먼저 보내는 API가 없다 */
+export const hasDm = (p: AutomationPlatform) => p === "INSTAGRAM";
 export type Preset = "link" | "comment" | "custom";
 export type DmFormat = "button" | "twostep" | "text";
 export type LinkTarget = "product" | "home" | "custom";
@@ -67,6 +69,7 @@ export type ButtonConfig = z.infer<typeof buttonSchema>;
 export const FIRST_KEYWORD = "{상품명} 구매 링크가 필요하면 댓글로 {키워드} 남겨 주세요. DM으로 보내 드려요.";
 export const FIRST_ALL = "댓글 남겨 주시면 {상품명} 구매 링크를 DM으로 보내 드려요.";
 export const FIRST_YOUTUBE = "{상품명} 구매 링크는 채널 프로필에 있어요. 궁금하면 댓글로 {키워드} 남겨 주세요.";
+export const FIRST_TIKTOK = "{상품명} 구매 링크는 프로필에 있어요. 궁금하면 댓글로 {키워드} 남겨 주세요.";
 export const DM_TEXT = "요청하신 {상품명} 링크예요.\n{상품링크}\n궁금한 점은 이 대화로 남겨 주세요.";
 export const DM_BUTTON_TEXT = "요청하신 {상품명} 링크예요.\n아래 버튼을 눌러 주세요.";
 export const DM_STEP1 = "{아이디}님, 댓글 고마워요.\n아래 버튼을 누르면 {상품명} 링크를 보내 드려요.";
@@ -81,15 +84,20 @@ export const YOUTUBE_REPLIES = [
   "관심 가져 주셔서 고마워요. 링크는 채널 프로필에서 볼 수 있어요.",
   "채널 프로필 링크에서 {상품명} 정보를 볼 수 있어요.",
 ];
+export const TIKTOK_REPLIES = [
+  "{상품명} 구매 링크는 프로필에 있어요.",
+  "관심 가져 주셔서 고마워요. 링크는 프로필에서 볼 수 있어요.",
+  "프로필 링크에서 {상품명} 정보를 볼 수 있어요.",
+];
 
 export function defaultConfig(
   platform: AutomationPlatform,
   opts: { keyword?: string | null; hasProduct?: boolean } = {},
 ): AutomationConfig {
-  const yt = platform === "YOUTUBE";
+  const yt = !hasDm(platform);
   const c: AutomationConfig = {
     preset: "link",
-    first: { on: true, text: yt ? FIRST_YOUTUBE : FIRST_KEYWORD },
+    first: { on: true, text: platform === "YOUTUBE" ? FIRST_YOUTUBE : platform === "TIKTOK" ? FIRST_TIKTOK : FIRST_KEYWORD },
     trig: {
       mode: "keyword",
       keywords: opts.keyword ? [opts.keyword] : [],
@@ -109,7 +117,11 @@ export function defaultConfig(
       quick: QUICK_LABEL,
       soldout: "",
     },
-    reply: { on: true, when: yt ? "all" : "dm", texts: [...(yt ? YOUTUBE_REPLIES : INSTAGRAM_REPLIES)] },
+    reply: {
+      on: true,
+      when: yt ? "all" : "dm",
+      texts: [...(platform === "YOUTUBE" ? YOUTUBE_REPLIES : platform === "TIKTOK" ? TIKTOK_REPLIES : INSTAGRAM_REPLIES)],
+    },
     period: { days: 7, backfill: false },
   };
   return c;
@@ -119,7 +131,7 @@ export const DEFAULT_DM_FORMAT: DmFormat = "button";
 
 // "무엇을 할까요?" — 고르면 켜고 끄는 칸이 정해진다. 문구는 건드리지 않는다.
 export function applyPreset(c: AutomationConfig, preset: Preset, platform: AutomationPlatform): AutomationConfig {
-  const yt = platform === "YOUTUBE";
+  const yt = !hasDm(platform);
   const next = structuredClone(c);
   next.preset = preset;
   if (preset === "link") {
@@ -136,9 +148,9 @@ export function applyPreset(c: AutomationConfig, preset: Preset, platform: Autom
   return next;
 }
 
-// 유튜브는 DM이 없다 — 저장 전에 항상 끈다.
+// 유튜브 · 틱톡은 DM이 없다 — 저장 전에 항상 끈다.
 export function normalizeForPlatform(c: AutomationConfig, platform: AutomationPlatform): AutomationConfig {
-  if (platform !== "YOUTUBE") return c;
+  if (hasDm(platform)) return c;
   return { ...c, dm: { ...c.dm, on: false }, reply: { ...c.reply, when: "all" } };
 }
 
@@ -177,7 +189,7 @@ export const charCount = (s: string) => [...s].length;
 export function withUtm(url: string, platform: AutomationPlatform, medium: "dm" | "comment", campaign?: string): string {
   try {
     const u = new URL(url);
-    u.searchParams.set("utm_source", platform === "YOUTUBE" ? "youtube" : "instagram");
+    u.searchParams.set("utm_source", platform.toLowerCase());
     u.searchParams.set("utm_medium", medium);
     if (campaign) u.searchParams.set("utm_campaign", campaign);
     return u.toString();

@@ -1148,7 +1148,9 @@ export function UploadWizard({
         }
         automationSummary={
           automationTemplates && hasAutomatable(selectedAccounts)
-            ? automationTargets(automations, selectedAccounts).map(([a]) => (a.platform === "YOUTUBE" ? `유튜브 ${a.display_name ?? ""}` : `@${(a.display_name ?? "").replace(/^@/, "")}`))
+            ? automationTargets(automations, selectedAccounts).map(([a]) =>
+                a.platform === "INSTAGRAM" ? `@${(a.display_name ?? "").replace(/^@/, "")}` : `${a.platform === "YOUTUBE" ? "유튜브" : "틱톡"} ${a.display_name ?? ""}`,
+              )
             : undefined
         }
       />

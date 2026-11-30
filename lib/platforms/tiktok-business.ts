@@ -426,3 +426,76 @@ export async function listUrlProperties(): Promise<TikTokUrlProperty[]> {
   });
   return data.url_property_info_list ?? [];
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 댓글 — 게시물 댓글 자동화(0062 · 0067). 권한 comment.list · comment.list.manage(2026-11-30 심사 통과).
+// 2026-11-30 실측: 목록은 max_count 30까지 · cursor(숫자)와 has_more로 이어 읽는다. 정렬 값(sort_field)을 줘도
+// 순서가 바뀌지 않아 끝까지 읽고 시각으로 거른다. 권한 없이 연결한 계정은 40130.
+// 답글 · 새 댓글은 POST JSON(business_id · video_id · comment_id · text) — 없는 번호면 40002.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const TIKTOK_COMMENT_SCOPE = "comment.list.manage";
+
+export interface TikTokComment {
+  comment_id: string;
+  video_id?: string;
+  text?: string;
+  /** 초 단위 문자열 */
+  create_time?: string | number;
+  username?: string;
+  display_name?: string;
+  user_id?: string;
+  /** 우리 계정이 단 댓글 */
+  owner?: boolean;
+  status?: string;
+  parent_comment_id?: string;
+}
+
+/** 영상의 댓글을 끝까지(최대 maxPages쪽 × 30개) 읽는다. */
+export async function listVideoComments(
+  accessToken: string,
+  businessId: string,
+  videoId: string,
+  maxPages = 10,
+): Promise<TikTokComment[]> {
+  const out: TikTokComment[] = [];
+  let cursor: number | undefined;
+  for (let page = 0; page < maxPages; page++) {
+    const data = await call<{ comments?: TikTokComment[]; cursor?: number | string; has_more?: boolean }>("/business/comment/list/", {
+      method: "GET",
+      accessToken,
+      query: { business_id: businessId, video_id: videoId, max_count: 30, cursor },
+    });
+    out.push(...(data.comments ?? []).map((c) => ({ ...c, comment_id: String(c.comment_id) })));
+    const next = data.cursor === undefined ? undefined : Number(data.cursor);
+    if (!data.has_more || next === undefined || !Number.isFinite(next) || next === cursor) break;
+    cursor = next;
+  }
+  return out;
+}
+
+/** 댓글에 답글을 단다. */
+export async function replyToVideoComment(
+  accessToken: string,
+  businessId: string,
+  videoId: string,
+  commentId: string,
+  text: string,
+): Promise<{ id: string }> {
+  const data = await call<{ comment_id?: string | number }>("/business/comment/reply/create/", {
+    method: "POST",
+    accessToken,
+    body: { business_id: businessId, video_id: videoId, comment_id: commentId, text },
+  });
+  return { id: data.comment_id ? String(data.comment_id) : "" };
+}
+
+/** 영상에 새 댓글을 단다 (첫 댓글). */
+export async function createVideoComment(accessToken: string, businessId: string, videoId: string, text: string): Promise<{ id: string }> {
+  const data = await call<{ comment_id?: string | number }>("/business/comment/create/", {
+    method: "POST",
+    accessToken,
+    body: { business_id: businessId, video_id: videoId, text },
+  });
+  return { id: data.comment_id ? String(data.comment_id) : "" };
+}
