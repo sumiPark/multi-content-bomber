@@ -50,7 +50,8 @@ const MIN_RECENT_POSTS = 30;
 const MAX_POSTS = 150;
 const SCOPE_MISSING = 40130;
 
-const PROFILE_FIELDS = ["username", "display_name", "followers_count", "following_count", "videos_count", "total_likes"];
+const NAME_FIELDS = ["username", "display_name", "profile_image"];
+const PROFILE_FIELDS = [...NAME_FIELDS, "followers_count", "following_count", "videos_count", "total_likes"];
 const DAY_FIELDS = [
   "video_views",
   "unique_video_views",
@@ -109,7 +110,25 @@ export async function collectTikTokAccount(
       profile = await getBusinessAccount(token, businessId, PROFILE_FIELDS);
     } catch (err) {
       if (!isScopeMissing(err)) throw err;
-      profile = await getBusinessAccount(token, businessId, ["username", "display_name"]);
+      profile = await getBusinessAccount(token, businessId, NAME_FIELDS);
+    }
+
+    // 계정 이름 · 프로필 사진은 연결할 때만 저장돼, 틱톡에서 이름을 바꾸면 MCB에 예전 이름이 남았다
+    // (2026-11-30). 연결 때와 같은 규칙(표시 이름 → 없으면 사용자 이름)으로 매일 맞춘다.
+    const name = profile.display_name || profile.username || null;
+    if (name && name !== account.display_name) {
+      warnIfError(
+        await service
+          .from("social_accounts")
+          .update({
+            display_name: name,
+            ...(profile.profile_image ? { avatar_url: profile.profile_image } : {}),
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", account.id),
+        `TikTok 계정 이름 갱신 (id=${account.id})`,
+      );
+      console.log(`[tiktok-metrics] 계정 이름 바뀜: ${account.display_name ?? "(없음)"} → ${name}`);
     }
 
     let insights = true;
