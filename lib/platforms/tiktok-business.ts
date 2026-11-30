@@ -25,7 +25,9 @@ import {
 const API_BASE = "https://business-api.tiktok.com/open_api/v1.3";
 export const TIKTOK_AUTH_URL = "https://www.tiktok.com/v2/auth/authorize/";
 
-// 앱에서 고른 "TikTok 계정" 권한(사용자 정보 · 게시물 목록과 성과 · 게시). 앱 설정과 다르면 TIKTOK_SCOPES로 덮어쓴다.
+// 앱에서 고른 "TikTok 계정" 권한(사용자 정보 · 게시물 목록과 성과 · 게시 · 댓글). 앱 설정과 다르면 TIKTOK_SCOPES로 덮어쓴다.
+// comment.list · comment.list.manage — 게시물 댓글 자동화(0062)의 댓글 읽기 · 답글. 2026-11-30 앱 심사 통과,
+// 이름은 포털의 인증 URL에서 확인. 이 권한 없이 연결한 계정은 다시 연결해야 댓글을 읽을 수 있다(40130).
 const DEFAULT_SCOPES = [
   "user.info.basic",
   "user.info.username",
@@ -34,6 +36,8 @@ const DEFAULT_SCOPES = [
   "video.list",
   "video.insights",
   "video.publish",
+  "comment.list",
+  "comment.list.manage",
 ];
 
 export function tiktokScopes(): string {
