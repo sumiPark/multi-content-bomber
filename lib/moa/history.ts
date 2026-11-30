@@ -6,7 +6,7 @@ import type { Database, Json } from "@/types/database";
 
 type Service = ReturnType<typeof createServiceClient>;
 
-export const PAGE_RESTORE_FIELDS = ["title", "bio", "avatar_url", "theme", "hide_sold_out", "auto_limit"] as const;
+export const PAGE_RESTORE_FIELDS = ["title", "bio", "avatar_url", "theme", "hide_sold_out", "auto_limit", "notice_text", "notice_url"] as const;
 
 export interface Snapshot {
   page: Partial<Database["public"]["Tables"]["moa_pages"]["Row"]>;

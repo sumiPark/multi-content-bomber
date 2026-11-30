@@ -9,7 +9,7 @@ import { PAGE_RESTORE_FIELDS, recordHistory, type Snapshot } from "@/lib/moa/his
 import { checkLinksOfPage } from "@/lib/moa/link-check";
 import { isShopCode, refreshProductStatuses, type ProductRef } from "@/lib/moa/stock";
 import { DEFAULT_THEME, themeSchema } from "@/lib/moa/theme";
-import { BLOCK_KIND_LABEL, blockDataSchema, socialItemSchema, type MoaBlockKind } from "@/lib/moa/types";
+import { BLOCK_KIND_LABEL, blockDataSchema, groupable, parseYoutube, socialItemSchema, STICKER_KINDS, type MoaBlockKind } from "@/lib/moa/types";
 import { parseProductUrl } from "@/lib/products/landing-check";
 import { fetchLandingProduct, ShopApiError } from "@/lib/products/shop-api";
 import { SHOPS, SHOP_CODES, type ShopCode } from "@/lib/products/shops";
@@ -197,6 +197,9 @@ const pageSettingsSchema = z.object({
   bio: z.string().trim().max(300),
   hideSoldOut: z.boolean(),
   autoLimit: z.number().int().min(1).max(100),
+  // 한줄공지 (0066) — 문구를 비우면 꺼진다
+  noticeText: z.string().trim().max(100, "한줄공지는 100자까지 쓸 수 있어요.").default(""),
+  noticeUrl: z.union([z.string().trim().url("공지 링크 주소를 확인해 주세요.").max(500).refine((u) => /^https?:\/\//i.test(u), "공지 링크는 http:// 또는 https://로 시작해야 해요."), z.literal(""), z.null()]).default(null),
 });
 
 export async function updatePageSettings(input: z.input<typeof pageSettingsSchema>): Promise<ActionResult<{ slug: string }>> {
@@ -222,6 +225,8 @@ export async function updatePageSettings(input: z.input<typeof pageSettingsSchem
         bio: parsed.data.bio,
         hide_sold_out: parsed.data.hideSoldOut,
         auto_limit: parsed.data.autoLimit,
+        notice_text: parsed.data.noticeText,
+        notice_url: parsed.data.noticeText && parsed.data.noticeUrl ? parsed.data.noticeUrl : null,
       })
       .eq("id", page.id);
     if (error) return { ok: false, error: `저장하지 못했어요: ${error.message}` };
@@ -364,7 +369,20 @@ function blockColumns(kind: MoaBlockKind, f: z.output<typeof blockFieldsSchema>)
     }
     case "AUTO_SECTION":
       break;
+    case "GROUP":
+      if (!f.title) return { error: "그룹 이름을 넣어 주세요." };
+      data = { showTitle: !!f.data.showTitle };
+      break;
+    case "VIDEO":
+      if (!parseYoutube(url)) return { error: "유튜브 영상 · 쇼츠 주소를 넣어 주세요." };
+      break;
+    case "DIVIDER":
+      data = { line: f.data.line ?? "solid" };
+      break;
   }
+  // 스티커는 링크 · 상품 · 배너만, 같은 스티커는 한 번
+  if (STICKER_KINDS.includes(kind) && data.stickers) data = { ...data, stickers: [...new Set(data.stickers)].slice(0, 3) };
+  else if (data.stickers) data = { ...data, stickers: undefined };
   return {
     title: f.title,
     subtitle: f.subtitle,
@@ -394,6 +412,22 @@ async function checkProductSoon(service: Service, refs: { shop: string | null | 
   await refreshProductStatuses(service, ok, Date.now() + 10_000).catch((err) => console.error("[moa] 상품 조회 실패:", err));
 }
 
+/** 블록을 넣을 그룹 확인 (0066) — 같은 페이지의 살아 있는 그룹이고, 넣을 수 있는 블록이어야 한다 */
+async function checkGroup(
+  service: Service,
+  pageId: string,
+  groupId: string | null | undefined,
+  kind: MoaBlockKind,
+  inAutoSection: boolean | undefined,
+): Promise<{ error: string } | { groupId: string | null }> {
+  if (!groupId) return { groupId: null };
+  if (!uuid.safeParse(groupId).success) return { error: "그룹을 다시 골라 주세요." };
+  if (!groupable(kind) || inAutoSection) return { error: "이 블록은 그룹에 넣을 수 없어요." };
+  const { data: g } = await service.from("moa_blocks").select("id, page_id, kind, deleted_at").eq("id", groupId).maybeSingle();
+  if (!g || g.page_id !== pageId || g.kind !== "GROUP" || g.deleted_at) return { error: "그룹을 찾을 수 없어요. 다시 골라 주세요." };
+  return { groupId: g.id };
+}
+
 async function nextPosition(service: Service, pageId: string): Promise<number> {
   const { data: last } = await service
     .from("moa_blocks")
@@ -415,6 +449,8 @@ export async function addBlock(input: {
   kind: MoaBlockKind;
   fields: BlockFieldsInput;
   alsoPageIds?: string[];
+  /** 넣을 그룹 (0066) — 이 페이지에만 적용, 다른 페이지에 같이 넣은 블록은 그룹 밖에 둔다 */
+  groupId?: string | null;
 }): Promise<ActionResult<{ blockId: string; pages: number }>> {
   const auth = await authorize();
   if ("error" in auth) return { ok: false, error: auth.error };
@@ -428,7 +464,9 @@ export async function addBlock(input: {
   try {
     const service = createServiceClient();
     const page = await ownPage(service, auth, input.pageId);
-    const others = cols.in_auto_section ? [] : [...new Set(also.data)].filter((id) => id !== page.id);
+    const grouped = await checkGroup(service, page.id, input.groupId, input.kind, cols.in_auto_section);
+    if ("error" in grouped) return { ok: false, error: grouped.error };
+    const others = cols.in_auto_section || input.kind === "GROUP" ? [] : [...new Set(also.data)].filter((id) => id !== page.id);
     if (others.length > 0) {
       const targets = [page, ...(await Promise.all(others.map((id) => ownPage(service, auth, id))))];
       await recordHistory(service, auth, targets.map((t) => t.id), "BLOCK_ADD", `${BLOCK_KIND_LABEL[input.kind]} 추가(공통 블록)`);
@@ -443,6 +481,7 @@ export async function addBlock(input: {
             kind: input.kind,
             position: await nextPosition(service, t.id),
             shared_key: sharedKey,
+            group_id: t.id === page.id ? grouped.groupId : null,
             ...cols,
           })
           .select("id")
@@ -485,6 +524,7 @@ export async function addBlock(input: {
         organization_id: auth.organizationId,
         kind: input.kind,
         position: await nextPosition(service, page.id),
+        group_id: grouped.groupId,
         ...cols,
       })
       .select("id")
@@ -515,6 +555,8 @@ export async function updateBlock(input: {
   blockId: string;
   fields: BlockFieldsInput;
   scope?: "all" | "this";
+  /** 옮길 그룹 (0066). undefined면 그대로, null이면 그룹 밖으로. 이 블록에만 적용한다. */
+  groupId?: string | null;
 }): Promise<ActionResult<{ pages: number }>> {
   const auth = await authorize();
   if ("error" in auth) return { ok: false, error: auth.error };
@@ -557,6 +599,16 @@ export async function updateBlock(input: {
       .in("id", group.map((b) => b.id));
     if (error) return { ok: false, error: `저장하지 못했어요: ${error.message}` };
     if (detach) await tidyShared(service, block.shared_key);
+    // 그룹 옮기기 — 옮긴 곳의 맨 아래로
+    if (input.groupId !== undefined && (input.groupId ?? null) !== block.group_id) {
+      const grouped = await checkGroup(service, block.page_id, input.groupId, block.kind, cols.in_auto_section);
+      if ("error" in grouped) return { ok: false, error: grouped.error };
+      const { error: moveError } = await service
+        .from("moa_blocks")
+        .update({ group_id: grouped.groupId, position: await nextPosition(service, block.page_id) })
+        .eq("id", block.id);
+      if (moveError) return { ok: false, error: `그룹을 옮기지 못했어요: ${moveError.message}` };
+    }
     if (
       cols.shop_code !== block.shop_code ||
       cols.shop_product_id !== block.shop_product_id ||
@@ -639,6 +691,20 @@ export async function deleteBlock(input: { blockId: string; scope?: "all" | "thi
     if (block.kind === "AUTO_SECTION") return { ok: false, error: "최근 소개한 상품 구역은 지울 수 없어요. 끄기로 숨겨 주세요." };
     const group = input.scope === "all" ? await sharedGroup(service, block) : [block];
     await recordHistory(service, auth, group.map((b) => b.page_id), "BLOCK_DELETE", `${blockLabel(block)} 지움`);
+    if (block.kind === "GROUP") {
+      // 그룹만 지우고 안의 블록은 그룹이 있던 자리에 그대로 꺼내 둔다
+      const { data: members } = await service
+        .from("moa_blocks")
+        .select("id")
+        .eq("group_id", block.id)
+        .is("deleted_at", null)
+        .order("position", { ascending: true });
+      const moved = await Promise.all(
+        (members ?? []).map((m, i) => service.from("moa_blocks").update({ group_id: null, position: block.position + i + 1 }).eq("id", m.id)),
+      );
+      const moveFailed = moved.find((r) => r.error);
+      if (moveFailed?.error) return { ok: false, error: `그룹 안 블록을 꺼내지 못했어요: ${moveFailed.error.message}` };
+    }
     const { error } = await service
       .from("moa_blocks")
       .update({ deleted_at: new Date().toISOString() })
@@ -876,7 +942,8 @@ export async function restoreHistory(input: { historyId: number }): Promise<Acti
       const rows: BlockInsert[] = keep.map((b) => {
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
         const { link_status, link_error, link_checked_at, updated_at, ...rest } = b;
-        return { ...rest, deleted_at: null };
+        // 그룹(0066) 전 이력에는 group_id가 없다 — 그때는 그룹 밖이었다
+        return { ...rest, group_id: rest.group_id ?? null, deleted_at: null };
       });
       const { error } = await service.from("moa_blocks").upsert(rows, { onConflict: "id" });
       if (error) return { ok: false, error: `되돌리지 못했어요: ${error.message}` };

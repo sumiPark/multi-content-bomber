@@ -50,6 +50,8 @@ export interface VisibleBlock extends MoaBlockView {
   sale: SaleDisplay;
   /** 원래 상품을 못 사고 대체 상품은 살 수 있을 때 — 대체 상품 카드를 같이(숨김 설정이면 대신) 보여 준다 */
   showAlt: boolean;
+  /** 그룹(GROUP)일 때 안에 든 보이는 블록, 순서대로 (0066) */
+  children?: VisibleBlock[];
 }
 
 /** 대체 상품을 보여 줄지 — 원래 상품이 판매 중이 아니고, 대체 상품은 판매 중일 때만 */
@@ -74,7 +76,16 @@ export function visibleBlocks(page: MoaPageView, now: number) {
     if (sale.kind === "hidden" && !showAlt) continue;
     shown.push({ ...b, sale, showAlt });
   }
-  const main = shown.filter((b) => !b.inAutoSection).sort((a, b) => a.position - b.position);
+  // 그룹(0066): 그룹이 꺼졌거나 기간 밖이면 안의 블록도 숨는다. 안의 블록이 하나도 안 보이면 그룹도 그리지 않는다.
+  const byPosition = (a: VisibleBlock, b: VisibleBlock) => a.position - b.position;
+  // 그룹이 없어진(지운) 블록은 그룹 밖 블록으로 본다
+  const groupIds = new Set(page.blocks.filter((b) => b.kind === "GROUP").map((g) => g.id));
+  const inGroup = (b: MoaBlockView) => !!b.groupId && groupIds.has(b.groupId);
+  const main = shown
+    .filter((b) => !b.inAutoSection && !inGroup(b))
+    .sort(byPosition)
+    .map((b) => (b.kind === "GROUP" ? { ...b, children: shown.filter((c) => c.groupId === b.id && !c.inAutoSection).sort(byPosition) } : b))
+    .filter((b) => b.kind !== "GROUP" || (b.children?.length ?? 0) > 0);
   const autoAll = shown
     .filter((b) => b.inAutoSection && b.kind === "PRODUCT")
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || Date.parse(b.surfacedAt) - Date.parse(a.surfacedAt));

@@ -14,7 +14,7 @@ import { normalizeSlug, slugProblem } from "@/lib/moa/slug";
 import type { MoaPageView } from "@/lib/moa/types";
 import { ImageField } from "./image-field";
 
-// 설정 — 주소 · 프로필 · 품절 상품 표시 · 최근 소개한 상품 개수.
+// 설정 — 주소 · 프로필 · 한줄공지 · 품절 상품 표시 · 최근 소개한 상품 개수.
 // 주소를 바꾸면 옛 주소로 들어온 방문자도 새 페이지로 연결된다(moa_slug_redirects).
 
 export function SettingsForm({ page, organizationId, canManage }: { page: MoaPageView; organizationId: string; canManage: boolean }) {
@@ -25,6 +25,8 @@ export function SettingsForm({ page, organizationId, canManage }: { page: MoaPag
   const [bio, setBio] = useState(page.bio);
   const [hideSoldOut, setHideSoldOut] = useState(page.hideSoldOut);
   const [autoLimit, setAutoLimit] = useState(String(page.autoLimit));
+  const [noticeText, setNoticeText] = useState(page.noticeText);
+  const [noticeUrl, setNoticeUrl] = useState(page.noticeUrl ?? "");
   const [error, setError] = useState<string | null>(null);
 
   const normalized = normalizeSlug(slug);
@@ -40,6 +42,8 @@ export function SettingsForm({ page, organizationId, canManage }: { page: MoaPag
         bio,
         hideSoldOut,
         autoLimit: Number(autoLimit) || 20,
+        noticeText,
+        noticeUrl: noticeUrl.trim() || null,
       });
       if (!res.ok) {
         setError(res.error);
@@ -89,6 +93,31 @@ export function SettingsForm({ page, organizationId, canManage }: { page: MoaPag
           </div>
           {normalized !== slug && !slugError && <p className="text-xs text-muted-foreground">저장하면 “{normalized}”로 바뀌어요.</p>}
           {slugError && <p className="text-xs text-risk">{slugError}</p>}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>한줄공지</CardTitle>
+          <CardDescription>페이지 맨 위에 흐르는 공지예요. 문구를 비우면 보이지 않아요.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="moa-notice">공지 문구</Label>
+            <Input
+              id="moa-notice"
+              value={noticeText}
+              onChange={(e) => setNoticeText(e.target.value)}
+              maxLength={100}
+              placeholder="예시: 12월 공동구매 오픈 · 오늘 밤 9시까지"
+              className="placeholder:text-faint"
+            />
+            <p className="text-xs text-muted-foreground">{noticeText.length}/100</p>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="moa-notice-url">누르면 갈 주소 (선택)</Label>
+            <Input id="moa-notice-url" value={noticeUrl} onChange={(e) => setNoticeUrl(e.target.value)} placeholder="https://" className="placeholder:text-faint" />
+          </div>
         </CardContent>
       </Card>
 

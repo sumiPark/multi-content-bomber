@@ -3292,6 +3292,8 @@ export type Database = {
           status: "DRAFT" | "PUBLISHED" | "PAUSED"
           hide_sold_out: boolean
           auto_limit: number
+          notice_text: string
+          notice_url: string | null
           published_at: string | null
           created_by: string | null
           created_at: string
@@ -3309,6 +3311,8 @@ export type Database = {
           status?: "DRAFT" | "PUBLISHED" | "PAUSED"
           hide_sold_out?: boolean
           auto_limit?: number
+          notice_text?: string
+          notice_url?: string | null
           published_at?: string | null
           created_by?: string | null
           created_at?: string
@@ -3328,7 +3332,7 @@ export type Database = {
           id: string
           page_id: string
           organization_id: string
-          kind: "PRODUCT" | "LINK" | "BANNER" | "HEADING" | "SOCIAL" | "AUTO_SECTION"
+          kind: "PRODUCT" | "LINK" | "BANNER" | "HEADING" | "SOCIAL" | "AUTO_SECTION" | "GROUP" | "VIDEO" | "DIVIDER"
           position: number
           in_auto_section: boolean
           pinned: boolean
@@ -3351,6 +3355,7 @@ export type Database = {
           link_checked_at: string | null
           link_error: string | null
           reenable_on_restock: boolean
+          group_id: string | null
           deleted_at: string | null
           created_at: string
           updated_at: string
@@ -3359,7 +3364,7 @@ export type Database = {
           id?: string
           page_id: string
           organization_id: string
-          kind: "PRODUCT" | "LINK" | "BANNER" | "HEADING" | "SOCIAL" | "AUTO_SECTION"
+          kind: "PRODUCT" | "LINK" | "BANNER" | "HEADING" | "SOCIAL" | "AUTO_SECTION" | "GROUP" | "VIDEO" | "DIVIDER"
           position?: number
           in_auto_section?: boolean
           pinned?: boolean
@@ -3382,6 +3387,7 @@ export type Database = {
           link_checked_at?: string | null
           link_error?: string | null
           reenable_on_restock?: boolean
+          group_id?: string | null
           deleted_at?: string | null
           created_at?: string
           updated_at?: string

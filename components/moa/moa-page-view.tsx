@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { AtSign, BookOpen, Globe, Mail, MessageCircle, Music2, Phone, Play, Store } from "lucide-react";
 import { formatPrice, visibleBlocks, type VisibleBlock } from "@/lib/moa/status";
 import { FONT_STACK, radiusPx, themeColors } from "@/lib/moa/theme";
-import { linkStyleOf, SOCIAL_LABEL, type MoaPageView, type SocialType } from "@/lib/moa/types";
+import { linkStyleOf, parseYoutube, SOCIAL_LABEL, STICKER_COLOR, type MoaPageView, type SocialType, type Sticker } from "@/lib/moa/types";
 
 // 모아링크 공개 페이지 본문. 공개 주소(app/m/[slug])와 편집 화면 미리보기가 같이 쓴다.
 // 훅을 쓰지 않는 컴포넌트라 서버 · 클라이언트 어디서나 그린다. 방문 · 노출 · 클릭 기록은 MoaTracker가 따로 붙인다.
@@ -71,8 +71,77 @@ export function MoaPageView({
         ? "bg-[color-mix(in_srgb,var(--moa-accent)_14%,var(--moa-card))] text-[var(--moa-text)]"
         : "border-2 border-[var(--moa-accent)] bg-transparent text-[var(--moa-text)]";
 
+  // 배경 이미지 위에서도 보이는 선 색
+  const lineColor = "border-[color-mix(in_srgb,var(--moa-text)_22%,transparent)]";
+
   const renderBlock = (b: VisibleBlock): ReactNode => {
     switch (b.kind) {
+      case "GROUP": {
+        // 그룹(0066) — 편집용 묶음. 방문자 화면은 안의 블록을 그대로 그리고, 고르면 그룹 이름을 위에 보인다.
+        const children = (b.children ?? []).map(renderBlock).filter(Boolean);
+        if (children.length === 0) return null;
+        return (
+          <div key={b.id} className="flex flex-col gap-3">
+            {b.data.showTitle && b.title && (
+              <h2 className={hasImage ? `mt-2 self-start px-3 py-1 text-base font-bold ${plate}` : "mt-2 px-1 text-base font-bold"}>{b.title}</h2>
+            )}
+            {children}
+          </div>
+        );
+      }
+      case "VIDEO": {
+        const yt = parseYoutube(b.url);
+        if (!yt) return null;
+        const thumb = b.imageUrl || `https://i.ytimg.com/vi/${yt.id}/hqdefault.jpg`;
+        return (
+          <Tap key={b.id} id={b.id} href={href(b.id)} className="block overflow-hidden rounded-[var(--moa-card-r)] border border-[var(--moa-line)] bg-[var(--moa-card)]">
+            {/* 쇼츠는 세로 화면을 가운데에, 일반 영상은 16:9로 */}
+            <span className="block bg-black">
+              <span className={`relative mx-auto block ${yt.shorts ? "aspect-[9/16] w-3/5" : "aspect-video w-full"}`}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={thumb} alt="" className="size-full object-cover" />
+                <span className="absolute inset-0 grid place-items-center">
+                  <span className="grid size-14 place-items-center rounded-full bg-black/60">
+                    <Play className="ml-0.5 size-6 fill-white text-white" aria-hidden />
+                  </span>
+                </span>
+              </span>
+            </span>
+            {(b.title || b.subtitle) && (
+              <span className="block px-4 py-3 text-center">
+                {b.title && <span className="block text-sm font-semibold">{b.title}</span>}
+                {b.subtitle && <span className="mt-0.5 block text-xs text-[var(--moa-muted)]">{b.subtitle}</span>}
+              </span>
+            )}
+          </Tap>
+        );
+      }
+      case "DIVIDER": {
+        const line = b.data.line ?? "solid";
+        if (line === "space") return <div key={b.id} className="h-6" aria-hidden />;
+        if (line === "point") {
+          return (
+            <div key={b.id} className="flex justify-center gap-2 py-2" aria-hidden>
+              {[0, 1, 2].map((i) => (
+                <span key={i} className="size-1.5 rounded-full bg-[var(--moa-accent)]" />
+              ))}
+            </div>
+          );
+        }
+        if (line === "zigzag") {
+          return (
+            <svg key={b.id} className="my-1 h-3 w-full text-[color-mix(in_srgb,var(--moa-text)_30%,transparent)]" aria-hidden>
+              <defs>
+                <pattern id={`zz-${b.id}`} width="12" height="12" patternUnits="userSpaceOnUse">
+                  <path d="M0 9 L6 3 L12 9" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                </pattern>
+              </defs>
+              <rect width="100%" height="100%" fill={`url(#zz-${b.id})`} />
+            </svg>
+          );
+        }
+        return <hr key={b.id} className={`my-2 border-0 ${line === "dotted" ? "border-t-2 border-dotted" : "border-t"} ${lineColor}`} />;
+      }
       case "HEADING":
         return (
           <div key={b.id} className={hasImage ? `mt-4 px-4 py-3 text-center ${plate}` : "px-1 pt-4 text-center"}>
@@ -89,6 +158,7 @@ export function MoaPageView({
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={b.imageUrl} alt="" className="block aspect-[2/1] w-full object-cover" />
               <span className="block px-4 py-3 text-center">
+                <Stickers list={b.data.stickers} center />
                 <span className="block text-base font-semibold">{b.title || "링크"}</span>
                 {b.subtitle && <span className="mt-0.5 block text-xs text-[var(--moa-muted)]">{b.subtitle}</span>}
               </span>
@@ -107,6 +177,7 @@ export function MoaPageView({
               <span aria-hidden className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url("${b.imageUrl}")` }} />
               <span aria-hidden className="absolute inset-0 bg-black/45" />
               <span className="relative">
+                <Stickers list={b.data.stickers} center />
                 <span className="block text-base font-semibold">{b.title || "링크"}</span>
                 {b.subtitle && <span className="block text-xs opacity-85">{b.subtitle}</span>}
               </span>
@@ -122,6 +193,7 @@ export function MoaPageView({
               <img src={thumb} alt="" className="size-10 shrink-0 rounded-[calc(var(--moa-btn-r)/2)] object-cover" />
             )}
             <span className="min-w-0 flex-1 text-center">
+              <Stickers list={b.data.stickers} center />
               <span className="block text-base font-semibold">{b.title || "링크"}</span>
               {b.subtitle && <span className="block text-xs opacity-75">{b.subtitle}</span>}
             </span>
@@ -145,6 +217,11 @@ export function MoaPageView({
               <div className="grid h-28 place-items-center text-sm text-[var(--moa-muted)]">배너 이미지</div>
             )}
             {b.sale.kind === "gray" && <SaleBadge label={b.sale.label} />}
+            {b.data.stickers && b.data.stickers.length > 0 && (
+              <span className="absolute top-2 right-2">
+                <Stickers list={b.data.stickers} />
+              </span>
+            )}
             {(b.title || b.subtitle) && (
               <div className="px-4 py-3">
                 {b.title && <p className="text-sm font-semibold">{b.title}</p>}
@@ -216,6 +293,7 @@ export function MoaPageView({
           <div className="absolute inset-0 bg-[var(--moa-bg)] opacity-25" />
         </div>
       )}
+      {page.noticeText && <NoticeBar text={page.noticeText} url={linkBase ? page.noticeUrl : null} />}
       <div className={`relative mx-auto flex w-full max-w-[480px] flex-col gap-3 px-4 pb-12 ${cover ? "" : "pt-10"}`}>
         {cover ? (
           // 커버형 — 커버 이미지를 칸 폭 끝까지 채우고, 프로필 사진은 작게 아래 가장자리에 걸친다.
@@ -274,6 +352,45 @@ function Tap({ id, href, className, children }: { id: string; href: string | und
   );
 }
 
+// 한줄공지(0066) — 페이지 맨 위에 흐르는 띠. 움직임 줄이기 설정이면 멈춰서 한 줄로 보인다.
+// 같은 문구를 두 번 이어 붙여 -50%까지 옮기면 끊김 없이 돈다.
+function NoticeBar({ text, url }: { text: string; url: string | null }) {
+  const item = (hidden?: boolean) => (
+    // 한 벌이 띠 폭(최대 480px)보다 짧으면 빈칸이 보여서 최소 폭을 띠 폭만큼 둔다
+    <span aria-hidden={hidden} className="min-w-[480px] shrink-0 px-6 text-sm font-semibold whitespace-nowrap motion-reduce:min-w-0 motion-reduce:truncate">
+      {text}
+    </span>
+  );
+  const body = (
+    <span className="flex w-max animate-[moa-marquee_16s_linear_infinite] motion-reduce:w-full motion-reduce:animate-none motion-reduce:justify-center">
+      {item()}
+      <span className="contents motion-reduce:hidden">{item(true)}</span>
+    </span>
+  );
+  const cls = "relative mx-auto block max-w-[480px] overflow-hidden bg-[var(--moa-accent)] py-2 text-[var(--moa-on-accent)]";
+  return url ? (
+    <a href={url} rel="noopener" className={cls}>
+      {body}
+    </a>
+  ) : (
+    <div className={cls}>{body}</div>
+  );
+}
+
+// 스티커(0066) — NEW · SALE 등 작은 표시, 3개까지
+function Stickers({ list, center }: { list: Sticker[] | undefined; center?: boolean }) {
+  if (!list || list.length === 0) return null;
+  return (
+    <span className={`mb-1 flex flex-wrap gap-1 ${center ? "justify-center" : ""}`}>
+      {list.map((s) => (
+        <span key={s} className="rounded px-1.5 py-0.5 text-xs leading-none font-bold text-white" style={{ backgroundColor: STICKER_COLOR[s] }}>
+          {s}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function SaleBadge({ label }: { label: string }) {
   return (
     <span className="absolute top-2 left-2 rounded-full bg-black/70 px-2.5 py-1 text-xs font-semibold text-white">{label}</span>
@@ -290,6 +407,7 @@ function ProductCard(props: { b: VisibleBlock; href: string | undefined; buttonC
     title: "",
     subtitle: b.sale.kind === "hidden" ? "" : "품절 대신 이 상품은 어때요",
     imageUrl: null,
+    data: { ...b.data, stickers: undefined },
     product: b.alt.product,
     sale: { kind: "normal" },
     showAlt: false,
@@ -334,6 +452,7 @@ function ProductCardInner({
           {b.sale.kind === "gray" && <SaleBadge label={b.sale.label} />}
         </div>
         <div className={`flex flex-1 flex-col gap-0.5 p-2.5 ${gray ? "opacity-60" : ""}`}>
+          <Stickers list={b.data.stickers} />
           <p className="line-clamp-2 text-sm font-semibold">{name}</p>
           {price && <p className="text-sm font-bold tabular-nums">{price}</p>}
         </div>
@@ -353,6 +472,7 @@ function ProductCardInner({
         )}
       </div>
       <div className={`min-w-0 flex-1 ${gray ? "opacity-60" : ""}`}>
+        <Stickers list={b.data.stickers} />
         <p className="line-clamp-2 text-sm font-semibold">{name}</p>
         {b.subtitle && <p className="mt-0.5 line-clamp-1 text-xs text-[var(--moa-muted)]">{b.subtitle}</p>}
         {price && <p className="mt-1 text-sm font-bold tabular-nums">{price}</p>}

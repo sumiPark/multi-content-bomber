@@ -20,7 +20,7 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ blockId
   const service = createServiceClient();
   const { data: block } = await service
     .from("moa_blocks")
-    .select("id, page_id, kind, url, shop_code, shop_product_id, alt_shop_code, alt_shop_product_id, data, enabled, starts_at, ends_at, deleted_at")
+    .select("id, page_id, kind, url, shop_code, shop_product_id, alt_shop_code, alt_shop_product_id, data, enabled, starts_at, ends_at, deleted_at, group_id")
     .eq("id", blockId)
     .maybeSingle();
   if (!block) return NextResponse.redirect(fallback, 302);
@@ -49,6 +49,11 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ blockId
 
   // 지운 · 끈 · 기간 밖 블록, 못 사는 상품은 페이지로 돌려보낸다(옛 화면을 띄워 둔 방문자)
   let ok = !block.deleted_at && block.enabled && inSchedule({ startsAt: block.starts_at, endsAt: block.ends_at }, Date.now());
+  // 그룹(0066)이 꺼졌거나 기간 밖이면 안의 블록도 숨은 것으로 본다(그룹을 지웠으면 그룹 밖 블록)
+  if (ok && block.group_id) {
+    const { data: group } = await service.from("moa_blocks").select("enabled, starts_at, ends_at, deleted_at").eq("id", block.group_id).maybeSingle();
+    if (group && !group.deleted_at) ok = group.enabled && inSchedule({ startsAt: group.starts_at, endsAt: group.ends_at }, Date.now());
+  }
   if (ok && shopCode && shopProductId != null) {
     const { data: st } = await service
       .from("moa_product_status")

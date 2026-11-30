@@ -1,16 +1,20 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { Reorder } from "framer-motion";
+import { Reorder, useDragControls } from "framer-motion";
 import {
+  Clapperboard,
+  Clock,
   Eye,
   EyeOff,
+  Folder,
   GripVertical,
   Heading,
   Image as ImageIcon,
   Link2,
   MessageCircle,
+  Minus,
   Pencil,
   Pin,
   PinOff,
@@ -18,7 +22,6 @@ import {
   Sparkles,
   Store,
   Trash2,
-  Clock,
   X,
 } from "lucide-react";
 import { cancelContentLink, deleteBlock, reorderBlocks, toggleBlock } from "@/app/(dashboard)/moa/actions";
@@ -26,13 +29,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
-import { LANDING_STATUS_LABEL, STATUS_FAIL_ALERT, formatPrice, saleDisplay } from "@/lib/moa/status";
-import { BLOCK_KIND_LABEL, SOCIAL_LABEL, type MoaBlockKind, type MoaBlockView, type MoaPageView } from "@/lib/moa/types";
+import { LANDING_STATUS_LABEL, STATUS_FAIL_ALERT, formatPrice, inSchedule, saleDisplay } from "@/lib/moa/status";
+import { BLOCK_KIND_LABEL, DIVIDER_LINE_LABEL, SOCIAL_LABEL, type MoaBlockKind, type MoaBlockView, type MoaPageView } from "@/lib/moa/types";
 import { cn } from "@/lib/utils";
 import { BlockForm, type BlockFormTarget } from "./block-form";
 
-// 블록 목록 — 끌어서 순서 바꾸기 · 켜기/끄기 · 고치기 · 지우기.
+// 블록 목록 — 손잡이를 끌어 순서 바꾸기 · 켜기/끄기 · 고치기 · 지우기.
 // "최근 소개한 상품" 구역 안 카드는 최근 소개 순(고정 먼저)이라 끌기 대신 고정으로 위에 둔다.
+// 그룹(0066)은 안에 든 블록을 들여 보여 주고, 그 안에서 따로 순서를 바꾼다. 그룹을 끄면 안의 블록이 모두 숨는다.
 
 const KIND_ICON: Record<MoaBlockKind, typeof Store> = {
   PRODUCT: Store,
@@ -41,6 +45,9 @@ const KIND_ICON: Record<MoaBlockKind, typeof Store> = {
   HEADING: Heading,
   SOCIAL: MessageCircle,
   AUTO_SECTION: Sparkles,
+  GROUP: Folder,
+  VIDEO: Clapperboard,
+  DIVIDER: Minus,
 };
 
 /** 콘텐츠 생성에서 연결해 공개를 기다리는 카드 (0065) */
@@ -68,20 +75,56 @@ function pendingLabel(l: MoaPendingLink): string {
   return l.posted ? "곧 공개" : "게시되면 공개";
 }
 
-const ADDABLE: Exclude<MoaBlockKind, "AUTO_SECTION">[] = ["PRODUCT", "LINK", "BANNER", "HEADING", "SOCIAL"];
+type Addable = Exclude<MoaBlockKind, "AUTO_SECTION">;
+const ADDABLE: Addable[] = ["PRODUCT", "LINK", "BANNER", "VIDEO", "HEADING", "DIVIDER", "SOCIAL", "GROUP"];
 
 function blockName(b: MoaBlockView): string {
   if (b.kind === "SOCIAL") return (b.data.items ?? []).map((i) => i.label || SOCIAL_LABEL[i.type]).join(" · ") || "버튼 없음";
   if (b.kind === "PRODUCT") return b.title || b.product?.name || `상품 ${b.shopProductId}`;
   if (b.kind === "AUTO_SECTION") return b.title || "최근 소개한 상품";
+  if (b.kind === "DIVIDER") return `구분선 · ${DIVIDER_LINE_LABEL[b.data.line ?? "solid"]}`;
   return b.title || b.subtitle || b.url || BLOCK_KIND_LABEL[b.kind];
 }
 
 function scheduleBadge(b: MoaBlockView, now: number): string | null {
-  if (b.startsAt && Date.parse(b.startsAt) > now) return `${new Date(b.startsAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} 공개 예정`;
+  if (b.startsAt && Date.parse(b.startsAt) > now) return `${shortTime(b.startsAt)} 공개 예정`;
   if (b.endsAt && Date.parse(b.endsAt) <= now) return "공개 기간 끝";
-  if (b.endsAt) return `${new Date(b.endsAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}까지`;
+  if (b.endsAt) return `${shortTime(b.endsAt)}까지`;
   return null;
+}
+
+/** 손잡이로만 끄는 순서 바꾸기 칸 — 그룹 안에 또 끌기 목록이 있어 칸 전체 끌기는 쓰지 않는다 */
+function DragItem({
+  value,
+  enabled,
+  onDragEnd,
+  className,
+  children,
+}: {
+  value: string;
+  enabled: boolean;
+  onDragEnd: () => void;
+  className?: string;
+  children: (grip: ReactNode) => ReactNode;
+}) {
+  const controls = useDragControls();
+  const grip = enabled ? (
+    <button
+      type="button"
+      aria-label="끌어서 순서 바꾸기"
+      className="shrink-0 cursor-grab touch-none text-faint active:cursor-grabbing"
+      onPointerDown={(e) => controls.start(e)}
+    >
+      <GripVertical className="size-4" />
+    </button>
+  ) : (
+    <span className="w-4 shrink-0" />
+  );
+  return (
+    <Reorder.Item value={value} dragListener={false} dragControls={controls} onDragEnd={onDragEnd} className={className}>
+      {children(grip)}
+    </Reorder.Item>
+  );
 }
 
 export function BlockList({
@@ -110,18 +153,30 @@ export function BlockList({
   const [turningOff, setTurningOff] = useState<MoaBlockView | null>(null);
   const [reenable, setReenable] = useState(true);
   const sharedWith = (b: MoaBlockView | null): string[] => (b?.sharedKey ? (sharedPages[b.sharedKey] ?? []) : []);
-  const [adding, setAdding] = useState(false);
+  // 블록 추가 메뉴 — 맨 위 버튼(그룹 밖) 또는 그룹의 + 버튼(그 그룹)
+  const [adding, setAdding] = useState<{ groupId: string | null } | null>(null);
   // 미리보기와 상태 배지가 같은 시각을 쓰게 한 번만 잰다
   const [now] = useState(() => Date.now());
 
-  const main = page.blocks.filter((b) => !b.inAutoSection).sort((a, b) => a.position - b.position);
-  const mainKey = main.map((b) => b.id).join(",");
-  const [order, setOrder] = useState(main.map((b) => b.id));
-  // 서버에서 목록이 바뀌면(추가 · 삭제 · 저장 후 새로고침) 끌기 순서를 다시 맞춘다
-  const [syncedKey, setSyncedKey] = useState(mainKey);
-  if (syncedKey !== mainKey) {
-    setSyncedKey(mainKey);
-    setOrder(mainKey ? mainKey.split(",") : []);
+  const groupBlocks = page.blocks.filter((b) => b.kind === "GROUP");
+  const groupIds = new Set(groupBlocks.map((g) => g.id));
+  const inGroup = (b: MoaBlockView) => !!b.groupId && groupIds.has(b.groupId);
+  const byPosition = (a: MoaBlockView, b: MoaBlockView) => a.position - b.position;
+
+  const main = page.blocks.filter((b) => !b.inAutoSection && !inGroup(b)).sort(byPosition);
+  const childrenOf = (groupId: string) => page.blocks.filter((b) => b.groupId === groupId && !b.inAutoSection).sort(byPosition);
+  // 서버에서 목록이 바뀌면(추가 · 삭제 · 저장 후 새로고침) 끌기 순서를 다시 맞춘다 — 메인과 그룹마다
+  const listKey = [main.map((b) => b.id).join(","), ...groupBlocks.map((g) => `${g.id}:${childrenOf(g.id).map((c) => c.id).join(",")}`)].join("|");
+  const freshOrders = () => {
+    const o: Record<string, string[]> = { main: main.map((b) => b.id) };
+    for (const g of groupBlocks) o[g.id] = childrenOf(g.id).map((c) => c.id);
+    return o;
+  };
+  const [orders, setOrders] = useState<Record<string, string[]>>(freshOrders);
+  const [syncedKey, setSyncedKey] = useState(listKey);
+  if (syncedKey !== listKey) {
+    setSyncedKey(listKey);
+    setOrders(freshOrders());
   }
   const byId = new Map(page.blocks.map((b) => [b.id, b]));
 
@@ -149,24 +204,24 @@ export function BlockList({
   };
   const withPages = (msg: string) => (res: { pages: number }) => (res.pages > 1 ? `${msg} 공통 블록이라 ${res.pages}개 페이지에 같이 적용했어요.` : msg);
 
-  const saveOrder = () => {
-    if (order.join(",") === mainKey) return;
-    run(() => reorderBlocks({ pageId: page.id, blockIds: order }), "순서를 저장했어요.");
+  const saveOrder = (key: string) => {
+    const ids = orders[key] ?? [];
+    const before = key === "main" ? main.map((b) => b.id) : childrenOf(key).map((c) => c.id);
+    if (ids.join(",") === before.join(",")) return;
+    run(() => reorderBlocks({ pageId: page.id, blockIds: ids }), "순서를 저장했어요.");
   };
+  const setOrder = (key: string) => (ids: string[]) => setOrders((o) => ({ ...o, [key]: ids }));
 
-  const row = (b: MoaBlockView, opts: { draggable: boolean; nested?: boolean }) => {
+  const row = (b: MoaBlockView, grip: ReactNode) => {
     const Icon = KIND_ICON[b.kind];
     const sale = b.shopCode ? saleDisplay(b.product?.landingStatus ?? null, page.hideSoldOut) : null;
     const schedule = scheduleBadge(b, now);
     const price = b.kind === "PRODUCT" ? formatPrice(b.product?.price ?? null) : null;
     const shared = sharedWith(b);
+    const memberCount = b.kind === "GROUP" ? childrenOf(b.id).length : 0;
     return (
       <div className={cn("flex items-center gap-2.5 px-3 py-2.5", !b.enabled && "opacity-60")}>
-        {opts.draggable && canManage ? (
-          <GripVertical className="size-4 shrink-0 cursor-grab text-faint" aria-label="끌어서 순서 바꾸기" />
-        ) : (
-          <span className="w-4 shrink-0" />
-        )}
+        {grip}
         {b.kind === "PRODUCT" && b.product?.imageUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={b.imageUrl || b.product.imageUrl} alt="" className="size-9 shrink-0 rounded-md object-cover" />
@@ -179,7 +234,14 @@ export function BlockList({
           <p className="truncate text-sm font-medium">{blockName(b)}</p>
           <div className="mt-0.5 flex flex-wrap items-center gap-1">
             <span className="text-xs text-muted-foreground">{BLOCK_KIND_LABEL[b.kind]}</span>
+            {b.kind === "GROUP" && <span className="text-xs text-muted-foreground tabular-nums">· 블록 {memberCount}개</span>}
+            {b.kind === "GROUP" && b.data.showTitle && <Badge variant="secondary">이름 보임</Badge>}
             {price && <span className="text-xs text-muted-foreground tabular-nums">· {price}</span>}
+            {(b.data.stickers ?? []).map((s) => (
+              <Badge key={s} variant="secondary">
+                {s}
+              </Badge>
+            ))}
             {b.source === "CONTENT" && <Badge variant="default">콘텐츠 연동</Badge>}
             {b.pinned && <Badge variant="default">고정</Badge>}
             {!b.enabled && <Badge variant="secondary">꺼짐</Badge>}
@@ -211,7 +273,19 @@ export function BlockList({
           {b.linkStatus === "broken" && b.linkError && <p className="mt-0.5 text-xs text-risk">{b.linkError}</p>}
         </div>
         {canManage && (
-          <div className="flex shrink-0 items-center">
+          <div className="relative flex shrink-0 items-center">
+            {b.kind === "GROUP" && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="이 그룹에 블록 추가"
+                title="이 그룹에 블록 추가"
+                aria-expanded={adding?.groupId === b.id}
+                onClick={() => setAdding((a) => (a?.groupId === b.id ? null : { groupId: b.id }))}
+              >
+                <Plus />
+              </Button>
+            )}
             {b.inAutoSection && (
               <Button
                 variant="ghost"
@@ -228,7 +302,7 @@ export function BlockList({
               variant="ghost"
               size="icon-sm"
               aria-label={b.enabled ? "끄기" : "켜기"}
-              title={b.enabled ? "끄기(숨김)" : "켜기"}
+              title={b.enabled ? (b.kind === "GROUP" ? "그룹 전체 끄기(숨김)" : "끄기(숨김)") : b.kind === "GROUP" ? "그룹 전체 켜기" : "켜기"}
               disabled={pending}
               onClick={() => {
                 // 판매 중이 아닌 상품 카드를 끌 때만 "재입고되면 다시 켜기"를 묻는다
@@ -237,7 +311,15 @@ export function BlockList({
                   setTurningOff(b);
                   return;
                 }
-                run(() => toggleBlock({ blockId: b.id, enabled: !b.enabled }), withPages(b.enabled ? "껐어요. 방문자에게 안 보여요." : "켰어요."));
+                const msg =
+                  b.kind === "GROUP"
+                    ? b.enabled
+                      ? "그룹을 껐어요. 안의 블록이 모두 방문자에게 안 보여요."
+                      : "그룹을 켰어요. 안에서 켜 둔 블록이 다시 보여요."
+                    : b.enabled
+                      ? "껐어요. 방문자에게 안 보여요."
+                      : "켰어요.";
+                run(() => toggleBlock({ blockId: b.id, enabled: !b.enabled }), withPages(msg));
               }}
             >
               {b.enabled ? <Eye /> : <EyeOff />}
@@ -259,130 +341,153 @@ export function BlockList({
                 <Trash2 />
               </Button>
             )}
+            {b.kind === "GROUP" && adding?.groupId === b.id && (
+              <div className="absolute top-full right-0 z-20">
+                <AddMenu groupId={b.id} onPick={pick} />
+              </div>
+            )}
           </div>
         )}
       </div>
     );
   };
 
+  const pick = (kind: Addable | "AUTO_PRODUCT", groupId: string | null) => {
+    setAdding(null);
+    setForm(kind === "AUTO_PRODUCT" ? { mode: "add", kind: "PRODUCT", inAutoSection: true } : { mode: "add", kind, groupId });
+  };
+
+  const groupBox = (g: MoaBlockView) => {
+    const ids = orders[g.id] ?? [];
+    const hidden = !g.enabled || !inSchedule(g, now);
+    return (
+      <div className={cn("mx-3 mb-3 rounded-md border border-dashed bg-surface-2/60", hidden && "opacity-70")}>
+        {hidden && ids.length > 0 && (
+          <p className="border-b px-3 py-2 text-xs text-muted-foreground">
+            {g.enabled ? "그룹 공개 기간 밖이라" : "그룹이 꺼져 있어"} 안의 블록이 모두 방문자에게 안 보여요.
+          </p>
+        )}
+        {ids.length === 0 ? (
+          <p className="px-3 py-4 text-center text-xs text-muted-foreground">
+            아직 블록이 없어요. + 버튼으로 이 그룹에 추가하거나, 블록 고치기에서 이 그룹을 골라 옮겨 주세요.
+          </p>
+        ) : (
+          <Reorder.Group axis="y" values={ids} onReorder={setOrder(g.id)} className="divide-y">
+            {ids.map((id) => {
+              const c = byId.get(id);
+              if (!c) return null;
+              return (
+                <DragItem key={id} value={id} enabled={canManage} onDragEnd={() => saveOrder(g.id)} className="bg-surface-2/60">
+                  {(grip) => row(c, grip)}
+                </DragItem>
+              );
+            })}
+          </Reorder.Group>
+        )}
+      </div>
+    );
+  };
+
+  const mainIds = orders.main ?? [];
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">위에서부터 페이지에 보이는 순서예요. 끌어서 바꾸면 바로 저장돼요.</p>
+        <p className="text-sm text-muted-foreground">위에서부터 페이지에 보이는 순서예요. 손잡이를 끌어서 바꾸면 바로 저장돼요.</p>
         {canManage && (
           <div className="relative">
-            <Button onClick={() => setAdding((v) => !v)} aria-expanded={adding}>
+            <Button onClick={() => setAdding((a) => (a && a.groupId === null ? null : { groupId: null }))} aria-expanded={adding?.groupId === null}>
               <Plus /> 블록 추가
             </Button>
-            {adding && (
-              <div className="absolute right-0 z-20 mt-1 w-60 rounded-lg border bg-card p-1 shadow-[0_8px_24px_rgb(16_24_40/.12),0_2px_6px_rgb(16_24_40/.08)]">
-                {ADDABLE.map((k) => {
-                  const Icon = KIND_ICON[k];
-                  return (
-                    <button
-                      key={k}
-                      type="button"
-                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm hover:bg-muted"
-                      onClick={() => {
-                        setAdding(false);
-                        setForm({ mode: "add", kind: k });
-                      }}
-                    >
-                      <Icon className="size-4 text-ink-2" /> {BLOCK_KIND_LABEL[k]}
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm hover:bg-muted"
-                  onClick={() => {
-                    setAdding(false);
-                    setForm({ mode: "add", kind: "PRODUCT", inAutoSection: true });
-                  }}
-                >
-                  <Sparkles className="size-4 text-ink-2" /> 최근 소개한 상품에 추가
-                </button>
+            {adding?.groupId === null && (
+              <div className="absolute right-0 z-20">
+                <AddMenu groupId={null} onPick={pick} />
               </div>
             )}
           </div>
         )}
       </div>
 
-      <Reorder.Group axis="y" values={order} onReorder={setOrder} className="divide-y rounded-lg border bg-card">
-        {order.map((id) => {
+      <Reorder.Group axis="y" values={mainIds} onReorder={setOrder("main")} className="divide-y rounded-lg border bg-card">
+        {mainIds.map((id) => {
           const b = byId.get(id);
           if (!b) return null;
           return (
-            <Reorder.Item key={id} value={id} dragListener={canManage} onDragEnd={saveOrder} className="bg-card first:rounded-t-lg last:rounded-b-lg">
-              {row(b, { draggable: true })}
-              {b.kind === "AUTO_SECTION" && (
-                <div className="mx-3 mb-3 rounded-md border border-dashed bg-surface-2/60">
-                  {pendingLinks.length > 0 && (
-                    <div className="divide-y border-b">
-                      {pendingLinks.map((l) => (
-                        <div key={l.id} className="flex items-center gap-2.5 px-3 py-2.5">
-                          <span className="w-4 shrink-0" />
-                          {l.imageUrl ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={l.imageUrl} alt="" className="size-9 shrink-0 rounded-md object-cover opacity-70" />
-                          ) : (
-                            <span className="grid size-9 shrink-0 place-items-center rounded-md bg-surface-3 text-ink-2">
-                              <Store className="size-4" />
-                            </span>
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-medium">{l.productName}</p>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-1">
-                              {l.price != null && <span className="text-xs text-muted-foreground tabular-nums">{formatPrice(l.price)}</span>}
-                              <Badge variant="warn">
-                                <Clock />
-                                {pendingLabel(l)}
-                              </Badge>
-                              {l.landingStatus && l.landingStatus !== "on_sale" && (
-                                <Badge variant="secondary">{LANDING_STATUS_LABEL[l.landingStatus] ?? l.landingStatus}</Badge>
+            <DragItem key={id} value={id} enabled={canManage} onDragEnd={() => saveOrder("main")} className="bg-card first:rounded-t-lg last:rounded-b-lg">
+              {(grip) => (
+                <>
+                  {row(b, grip)}
+                  {b.kind === "GROUP" && groupBox(b)}
+                  {b.kind === "AUTO_SECTION" && (
+                    <div className="mx-3 mb-3 rounded-md border border-dashed bg-surface-2/60">
+                      {pendingLinks.length > 0 && (
+                        <div className="divide-y border-b">
+                          {pendingLinks.map((l) => (
+                            <div key={l.id} className="flex items-center gap-2.5 px-3 py-2.5">
+                              <span className="w-4 shrink-0" />
+                              {l.imageUrl ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img src={l.imageUrl} alt="" className="size-9 shrink-0 rounded-md object-cover opacity-70" />
+                              ) : (
+                                <span className="grid size-9 shrink-0 place-items-center rounded-md bg-surface-3 text-ink-2">
+                                  <Store className="size-4" />
+                                </span>
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm font-medium">{l.productName}</p>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                                  {l.price != null && <span className="text-xs text-muted-foreground tabular-nums">{formatPrice(l.price)}</span>}
+                                  <Badge variant="warn">
+                                    <Clock />
+                                    {pendingLabel(l)}
+                                  </Badge>
+                                  {l.landingStatus && l.landingStatus !== "on_sale" && (
+                                    <Badge variant="secondary">{LANDING_STATUS_LABEL[l.landingStatus] ?? l.landingStatus}</Badge>
+                                  )}
+                                </div>
+                                <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                                  {l.contentTitle ? `“${l.contentTitle}” 콘텐츠 · ` : ""}아직 방문자에게 안 보여요
+                                  {l.lastError ? ` · 마지막 시도 실패: ${l.lastError}` : ""}
+                                </p>
+                              </div>
+                              {canManage && (
+                                <Button
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  aria-label="공개하지 않기"
+                                  title="공개하지 않기"
+                                  disabled={pending}
+                                  onClick={() => run(() => cancelContentLink({ linkId: l.id }), "이 카드는 공개하지 않아요. 게시는 그대로예요.")}
+                                >
+                                  <X />
+                                </Button>
                               )}
                             </div>
-                            <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                              {l.contentTitle ? `“${l.contentTitle}” 콘텐츠 · ` : ""}아직 방문자에게 안 보여요
-                              {l.lastError ? ` · 마지막 시도 실패: ${l.lastError}` : ""}
-                            </p>
-                          </div>
-                          {canManage && (
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label="공개하지 않기"
-                              title="공개하지 않기"
-                              disabled={pending}
-                              onClick={() => run(() => cancelContentLink({ linkId: l.id }), "이 카드는 공개하지 않아요. 게시는 그대로예요.")}
-                            >
-                              <X />
-                            </Button>
-                          )}
+                          ))}
                         </div>
-                      ))}
+                      )}
+                      {auto.length === 0 && pendingLinks.length > 0 ? null : auto.length === 0 ? (
+                        <p className="px-3 py-4 text-center text-xs text-muted-foreground">
+                          아직 상품이 없어요. 콘텐츠 연동을 붙이면 발행한 상품이 여기에 자동으로 쌓여요. 지금은 “블록 추가 → 최근 소개한 상품에 추가”로 직접 넣을 수 있어요.
+                        </p>
+                      ) : (
+                        <div className="divide-y">
+                          {auto.map((a) => (
+                            <div key={a.id}>{row(a, <span className="w-4 shrink-0" />)}</div>
+                          ))}
+                        </div>
+                      )}
+                      <p className="border-t px-3 py-2 text-xs text-muted-foreground">
+                        최근 소개 순, 고정한 카드 먼저. 고정 외 최대 {page.autoLimit}개까지 보여요(설정에서 바꿀 수 있어요).
+                      </p>
                     </div>
                   )}
-                  {auto.length === 0 && pendingLinks.length > 0 ? null : auto.length === 0 ? (
-                    <p className="px-3 py-4 text-center text-xs text-muted-foreground">
-                      아직 상품이 없어요. 콘텐츠 연동을 붙이면 발행한 상품이 여기에 자동으로 쌓여요. 지금은 “블록 추가 → 최근 소개한 상품에 추가”로 직접 넣을 수 있어요.
-                    </p>
-                  ) : (
-                    <div className="divide-y">
-                      {auto.map((a) => (
-                        <div key={a.id}>{row(a, { draggable: false, nested: true })}</div>
-                      ))}
-                    </div>
-                  )}
-                  <p className="border-t px-3 py-2 text-xs text-muted-foreground">
-                    최근 소개 순, 고정한 카드 먼저. 고정 외 최대 {page.autoLimit}개까지 보여요(설정에서 바꿀 수 있어요).
-                  </p>
-                </div>
+                </>
               )}
-            </Reorder.Item>
+            </DragItem>
           );
         })}
-        {order.length === 0 && <p className="px-3 py-8 text-center text-sm text-muted-foreground">블록이 없어요.</p>}
+        {mainIds.length === 0 && <p className="px-3 py-8 text-center text-sm text-muted-foreground">블록이 없어요.</p>}
       </Reorder.Group>
 
       {form && (
@@ -392,6 +497,7 @@ export function BlockList({
           target={form}
           otherPages={otherPages}
           sharedWith={form.mode === "edit" ? sharedWith(form.block) : []}
+          groups={groupBlocks.map((g) => ({ id: g.id, label: g.title || "이름 없는 그룹" }))}
           onClose={() => setForm(null)}
         />
       )}
@@ -429,7 +535,7 @@ export function BlockList({
 
       <ConfirmDialog
         open={!!removing}
-        title="이 블록을 지울까요?"
+        title={removing?.kind === "GROUP" ? "이 그룹을 지울까요?" : "이 블록을 지울까요?"}
         confirmLabel="지우기"
         danger
         pending={pending}
@@ -437,13 +543,22 @@ export function BlockList({
           const b = removing;
           if (!b) return;
           setRemoving(null);
-          run(() => deleteBlock({ blockId: b.id, scope: removeAll ? "all" : "this" }), withPages("지웠어요. 지난 통계는 남아 있어요."));
+          run(
+            () => deleteBlock({ blockId: b.id, scope: removeAll ? "all" : "this" }),
+            b.kind === "GROUP" ? "그룹을 지웠어요. 안의 블록은 그 자리에 남아 있어요." : withPages("지웠어요. 지난 통계는 남아 있어요."),
+          );
         }}
         onClose={() => setRemoving(null)}
       >
-        <p className="text-sm text-ink-2">
-          “{removing ? blockName(removing) : ""}”을(를) 페이지에서 지워요. 잠시 숨기려면 지우는 대신 끄기(눈 아이콘)를 써 주세요. 잘못 지웠으면 변경 이력에서 되돌릴 수 있어요.
-        </p>
+        {removing?.kind === "GROUP" ? (
+          <p className="text-sm text-ink-2">
+            “{blockName(removing)}” 그룹만 지워요. 안에 든 블록 {childrenOf(removing.id).length}개는 지우지 않고 그룹이 있던 자리에 그대로 남아요. 잘못 지웠으면 변경 이력에서 되돌릴 수 있어요.
+          </p>
+        ) : (
+          <p className="text-sm text-ink-2">
+            “{removing ? blockName(removing) : ""}”을(를) 페이지에서 지워요. 잠시 숨기려면 지우는 대신 끄기(눈 아이콘)를 써 주세요. 잘못 지웠으면 변경 이력에서 되돌릴 수 있어요.
+          </p>
+        )}
         {sharedWith(removing).length > 0 && (
           <label className="mt-3 flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={removeAll} onChange={(e) => setRemoveAll(e.target.checked)} />
@@ -454,6 +569,38 @@ export function BlockList({
           </label>
         )}
       </ConfirmDialog>
+    </div>
+  );
+}
+
+/** 블록 추가 메뉴. 그룹의 + 버튼에서 열면 그룹 · 최근 소개한 상품은 빠진다. */
+function AddMenu({ groupId, onPick }: { groupId: string | null; onPick: (kind: Addable | "AUTO_PRODUCT", groupId: string | null) => void }) {
+  const kinds = groupId ? ADDABLE.filter((k) => k !== "GROUP") : ADDABLE;
+  return (
+    <div className="mt-1 w-60 rounded-lg border bg-card p-1 shadow-[0_8px_24px_rgb(16_24_40/.12),0_2px_6px_rgb(16_24_40/.08)]">
+      {groupId && <p className="px-2.5 pt-1.5 pb-1 text-xs text-muted-foreground">이 그룹에 추가</p>}
+      {kinds.map((k) => {
+        const Icon = KIND_ICON[k];
+        return (
+          <button
+            key={k}
+            type="button"
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm hover:bg-muted"
+            onClick={() => onPick(k, groupId)}
+          >
+            <Icon className="size-4 text-ink-2" /> {BLOCK_KIND_LABEL[k]}
+          </button>
+        );
+      })}
+      {!groupId && (
+        <button
+          type="button"
+          className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm hover:bg-muted"
+          onClick={() => onPick("AUTO_PRODUCT", null)}
+        >
+          <Sparkles className="size-4 text-ink-2" /> 최근 소개한 상품에 추가
+        </button>
+      )}
     </div>
   );
 }

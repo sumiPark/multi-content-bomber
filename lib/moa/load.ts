@@ -60,6 +60,7 @@ export function toBlockView(b: BlockRow, status: Map<string, StatusRow>): MoaBlo
     linkError: b.link_error,
     linkCheckedAt: b.link_checked_at,
     reenableOnRestock: b.reenable_on_restock,
+    groupId: b.group_id,
   };
 }
 
@@ -74,6 +75,8 @@ export function toPageView(p: PageRow, blocks: MoaBlockView[]): MoaPageView {
     status: p.status,
     hideSoldOut: p.hide_sold_out,
     autoLimit: p.auto_limit,
+    noticeText: p.notice_text,
+    noticeUrl: p.notice_url,
     blocks,
   };
 }

@@ -13,12 +13,21 @@ import { toast } from "@/components/ui/toast";
 import { SHOPS } from "@/lib/products/shops";
 import {
   BLOCK_KIND_LABEL,
+  DIVIDER_LINE_LABEL,
+  DIVIDER_LINES,
+  groupable,
   LINK_STYLE_LABEL,
   LINK_STYLES,
   linkStyleOf,
+  parseYoutube,
   SOCIAL_LABEL,
   SOCIAL_TYPES,
+  STICKER_COLOR,
+  STICKER_KINDS,
+  STICKERS,
+  type DividerLine,
   type LinkStyle,
+  type Sticker,
   type MoaBlockKind,
   type MoaBlockView,
   type SocialItem,
@@ -31,9 +40,10 @@ import { Modal } from "./modal";
 //   상품: 이름 검색(수집한 상품) 또는 몰 상품 주소 붙여 넣기(광고 전용 상품도 됨)
 //   공개 기간: 시작 · 종료 시각(비우면 항상). 행사 배너를 사람 손 없이 켜고 끈다.
 //   품절 시 대체 상품 · 다른 페이지에도 넣기(공통 블록) — 0064
+//   그룹 · 동영상 · 구분선 · 스티커 — 0066
 
 export type BlockFormTarget =
-  | { mode: "add"; kind: Exclude<MoaBlockKind, "AUTO_SECTION">; inAutoSection?: boolean }
+  | { mode: "add"; kind: Exclude<MoaBlockKind, "AUTO_SECTION">; inAutoSection?: boolean; groupId?: string | null }
   | { mode: "edit"; block: MoaBlockView };
 
 interface Picked {
@@ -61,6 +71,7 @@ export function BlockForm({
   target,
   otherPages,
   sharedWith,
+  groups,
   onClose,
 }: {
   pageId: string;
@@ -70,6 +81,8 @@ export function BlockForm({
   otherPages: { id: string; label: string }[];
   /** 고치는 블록이 공통 블록이면 같이 들어 있는 다른 페이지 이름 */
   sharedWith: string[];
+  /** 이 페이지의 그룹 (0066) */
+  groups: { id: string; label: string }[];
   onClose: () => void;
 }) {
   const router = useRouter();
@@ -87,6 +100,10 @@ export function BlockForm({
   const [buttonLabel, setButtonLabel] = useState(edit?.data.buttonLabel ?? "");
   const [layout, setLayout] = useState<"list" | "grid">(edit?.data.layout ?? "list");
   const [linkStyle, setLinkStyle] = useState<LinkStyle>(edit ? linkStyleOf(edit) : "simple");
+  const [groupId, setGroupId] = useState<string>((edit ? edit.groupId : target.mode === "add" ? target.groupId : null) ?? "");
+  const [showTitle, setShowTitle] = useState(edit?.data.showTitle ?? false);
+  const [line, setLine] = useState<DividerLine>(edit?.data.line ?? "solid");
+  const [stickers, setStickers] = useState<Sticker[]>(edit?.data.stickers ?? []);
   const [items, setItems] = useState<SocialItem[]>(edit?.data.items ?? [{ type: "instagram", url: "" }]);
   const [picked, setPicked] = useState<Picked | null>(
     edit?.shopCode && edit.shopProductId
@@ -127,11 +144,18 @@ export function BlockForm({
         ...(edit?.data ?? {}),
         ...(kind === "PRODUCT" || kind === "LINK" ? { buttonLabel: buttonLabel || undefined } : {}),
         ...(kind === "LINK" ? { style: linkStyle } : {}),
+        ...(kind === "GROUP" ? { showTitle } : {}),
+        ...(kind === "DIVIDER" ? { line } : {}),
+        ...(STICKER_KINDS.includes(kind) ? { stickers: stickers.length > 0 ? stickers : undefined } : {}),
         ...(kind === "AUTO_SECTION" ? { layout } : {}),
         ...(kind === "SOCIAL" ? { items: items.filter((i) => i.url.trim()) } : {}),
       },
     };
     start(async () => {
+      if (kind === "VIDEO" && !parseYoutube(url)) {
+        setError("유튜브 영상 · 쇼츠 주소를 넣어 주세요.");
+        return;
+      }
       if (kind === "LINK" && (linkStyle === "card" || linkStyle === "background") && !imageUrl) {
         setError("카드 · 배경 스타일은 이미지를 올려 주세요.");
         return;
@@ -140,9 +164,16 @@ export function BlockForm({
         setError("대체 상품을 골라 주세요. 쓰지 않으려면 체크를 풀어 주세요.");
         return;
       }
+      const canGroup = groupable(kind) && !inAuto;
       const res = edit
-        ? await updateBlock({ blockId: edit.id, fields, scope: onlyThis ? "this" : "all" })
-        : await addBlock({ pageId, kind: kind as Exclude<MoaBlockKind, "AUTO_SECTION">, fields, alsoPageIds: inAuto ? [] : alsoIds });
+        ? await updateBlock({ blockId: edit.id, fields, scope: onlyThis ? "this" : "all", groupId: canGroup ? groupId || null : undefined })
+        : await addBlock({
+            pageId,
+            kind: kind as Exclude<MoaBlockKind, "AUTO_SECTION">,
+            fields,
+            alsoPageIds: inAuto || kind === "GROUP" ? [] : alsoIds,
+            groupId: canGroup ? groupId || null : null,
+          });
       if (!res.ok) {
         setError(res.error);
         return;
@@ -264,6 +295,65 @@ export function BlockForm({
 
       {kind === "SOCIAL" && <SocialItems items={items} onChange={setItems} />}
 
+      {kind === "GROUP" && (
+        <>
+          <Field label="그룹 이름" value={title} onChange={setTitle} placeholder="예시: 12월 공동구매" />
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={showTitle} onChange={(e) => setShowTitle(e.target.checked)} />
+            <span>
+              방문자 화면에 그룹 이름 보이기
+              <span className="block text-xs text-muted-foreground">끄면 편집 화면에서만 묶음으로 보이고, 방문자에게는 안의 블록만 보여요.</span>
+            </span>
+          </label>
+          <p className="text-xs text-muted-foreground">그룹을 끄거나 공개 기간 밖이면 안에 든 블록이 모두 안 보여요. 블록마다 켜고 끈 값은 그대로 남아요.</p>
+        </>
+      )}
+
+      {kind === "VIDEO" && (
+        <>
+          <Field label="유튜브 주소" value={url} onChange={setUrl} placeholder="https://www.youtube.com/watch?v=… 또는 /shorts/…" />
+          {url && !parseYoutube(url) && <p className="-mt-2 text-xs text-risk">유튜브 영상 · 쇼츠 주소가 아니에요.</p>}
+          <Field label="제목 (선택)" value={title} onChange={setTitle} />
+          <Field label="설명 (선택)" value={subtitle} onChange={setSubtitle} />
+          <ImageField
+            label="썸네일 (선택)"
+            value={imageUrl}
+            onChange={setImageUrl}
+            organizationId={organizationId}
+            hint="비우면 유튜브 썸네일을 자동으로 보여 줘요. 누르면 유튜브로 이동해요."
+          />
+        </>
+      )}
+
+      {kind === "DIVIDER" && (
+        <div className="space-y-1.5">
+          <p className="text-sm font-medium">선 모양</p>
+          <Segmented ariaLabel="선 모양" value={line} onChange={setLine} options={DIVIDER_LINES.map((v) => ({ value: v, label: DIVIDER_LINE_LABEL[v] }))} />
+        </div>
+      )}
+
+      {STICKER_KINDS.includes(kind) && <StickerPicker value={stickers} onChange={setStickers} />}
+
+      {groupable(kind) && !inAuto && groups.length > 0 && (
+        <div className="space-y-1.5">
+          <Label htmlFor="moa-block-group">그룹</Label>
+          <select
+            id="moa-block-group"
+            value={groupId}
+            onChange={(e) => setGroupId(e.target.value)}
+            className="h-9 w-full rounded-md border border-input bg-card px-2 text-sm"
+          >
+            <option value="">그룹 밖</option>
+            {groups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.label}
+              </option>
+            ))}
+          </select>
+          {edit && (edit.groupId ?? "") !== groupId && <p className="text-xs text-muted-foreground">저장하면 옮긴 곳의 맨 아래로 가요.</p>}
+        </div>
+      )}
+
       {kind === "PRODUCT" && (
         <div className="space-y-2 rounded-md border p-3">
           <label className="flex items-center gap-2 text-sm font-medium">
@@ -277,7 +367,7 @@ export function BlockForm({
         </div>
       )}
 
-      {!edit && !inAuto && otherPages.length > 0 && (
+      {!edit && !inAuto && kind !== "GROUP" && otherPages.length > 0 && (
         <div className="space-y-2 rounded-md border p-3">
           <p className="text-sm font-medium">다른 페이지에도 넣기 (선택)</p>
           <p className="text-xs text-muted-foreground">고르면 같은 블록이 그 페이지 맨 아래에도 들어가고 공통 블록으로 묶여요. 나중에 고치기 · 켜기 · 끄기를 한 번에 할 수 있어요.</p>
@@ -307,7 +397,7 @@ export function BlockForm({
         </div>
       )}
 
-      {kind !== "AUTO_SECTION" && kind !== "SOCIAL" && kind !== "HEADING" && (
+      {kind !== "AUTO_SECTION" && kind !== "SOCIAL" && kind !== "HEADING" && kind !== "DIVIDER" && (
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label>공개 시작 (선택)</Label>
@@ -329,6 +419,37 @@ function Field({ label, value, onChange, placeholder }: { label: string; value: 
     <div className="space-y-1.5">
       <Label>{label}</Label>
       <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="placeholder:text-faint" />
+    </div>
+  );
+}
+
+// 스티커 고르기 — 3개까지 (0066)
+function StickerPicker({ value, onChange }: { value: Sticker[]; onChange: (v: Sticker[]) => void }) {
+  const toggle = (s: Sticker) => onChange(value.includes(s) ? value.filter((v) => v !== s) : value.length >= 3 ? value : [...value, s]);
+  return (
+    <div className="space-y-1.5">
+      <p className="text-sm font-medium">스티커 (선택, 3개까지)</p>
+      <div className="flex flex-wrap gap-1.5">
+        {STICKERS.map((s) => {
+          const on = value.includes(s);
+          return (
+            <button
+              key={s}
+              type="button"
+              aria-pressed={on}
+              disabled={!on && value.length >= 3}
+              onClick={() => toggle(s)}
+              className={cn(
+                "rounded-md border px-2.5 py-1 text-xs font-bold disabled:opacity-40",
+                on ? "border-transparent text-white" : "bg-card text-muted-foreground hover:bg-muted",
+              )}
+              style={on ? { backgroundColor: STICKER_COLOR[s] } : undefined}
+            >
+              {s}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

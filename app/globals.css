@@ -213,3 +213,13 @@
     font-variant-numeric: tabular-nums;
   }
 }
+
+/* 모아링크 한줄공지(0066) — 같은 문구 두 벌을 반 칸만큼 옮겨 끊김 없이 돈다 */
+@keyframes moa-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}

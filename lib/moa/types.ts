@@ -4,7 +4,12 @@ import type { MoaTheme } from "./theme";
 
 // 모아링크 공통 타입 (0063). 공개 페이지 · 편집 화면 미리보기 · 서버 액션이 같은 모양을 쓴다.
 
-export type MoaBlockKind = "PRODUCT" | "LINK" | "BANNER" | "HEADING" | "SOCIAL" | "AUTO_SECTION";
+export type MoaBlockKind = "PRODUCT" | "LINK" | "BANNER" | "HEADING" | "SOCIAL" | "AUTO_SECTION" | "GROUP" | "VIDEO" | "DIVIDER";
+
+/** 그룹에 넣을 수 있는 블록 (0066) — 그룹 · 최근 소개한 상품 구역은 안 된다 */
+export function groupable(kind: MoaBlockKind): boolean {
+  return kind !== "GROUP" && kind !== "AUTO_SECTION";
+}
 export type MoaPageStatus = "DRAFT" | "PUBLISHED" | "PAUSED";
 
 export const BLOCK_KIND_LABEL: Record<MoaBlockKind, string> = {
@@ -14,7 +19,57 @@ export const BLOCK_KIND_LABEL: Record<MoaBlockKind, string> = {
   HEADING: "제목 · 설명",
   SOCIAL: "문의 · SNS 버튼",
   AUTO_SECTION: "최근 소개한 상품 구역",
+  GROUP: "그룹",
+  VIDEO: "동영상",
+  DIVIDER: "구분선",
 };
+
+// 구분선 모양 (0066)
+export const DIVIDER_LINES = ["space", "dotted", "solid", "point", "zigzag"] as const;
+export type DividerLine = (typeof DIVIDER_LINES)[number];
+export const DIVIDER_LINE_LABEL: Record<DividerLine, string> = { space: "공백", dotted: "점선", solid: "실선", point: "포인트", zigzag: "지그재그" };
+
+// 스티커 — 링크 · 상품 · 배너에 3개까지 (0066)
+export const STICKERS = ["NEW", "SALE", "HOT", "BEST", "한정", "마감임박"] as const;
+export type Sticker = (typeof STICKERS)[number];
+export const STICKER_COLOR: Record<Sticker, string> = {
+  NEW: "#16A34A",
+  SALE: "#E11D48",
+  HOT: "#EA580C",
+  BEST: "#2563EB",
+  한정: "#7C3AED",
+  마감임박: "#111827",
+};
+export const STICKER_KINDS: MoaBlockKind[] = ["LINK", "PRODUCT", "BANNER"];
+
+/** 유튜브 주소 → 영상 번호와 쇼츠 여부. 유튜브가 아니면 null (0066) */
+export function parseYoutube(url: string | null | undefined): { id: string; shorts: boolean } | null {
+  if (!url) return null;
+  let u: URL;
+  try {
+    u = new URL(url.trim());
+  } catch {
+    return null;
+  }
+  const host = u.hostname.replace(/^(www\.|m\.)/, "");
+  const ok = (id: string | null | undefined) => (id && /^[A-Za-z0-9_-]{6,20}$/.test(id) ? id : null);
+  if (host === "youtu.be") {
+    const id = ok(u.pathname.split("/")[1]);
+    return id ? { id, shorts: false } : null;
+  }
+  if (host !== "youtube.com" && host !== "music.youtube.com") return null;
+  const [, first, second] = u.pathname.split("/");
+  if (first === "shorts") {
+    const id = ok(second);
+    return id ? { id, shorts: true } : null;
+  }
+  if (first === "live" || first === "embed") {
+    const id = ok(second);
+    return id ? { id, shorts: false } : null;
+  }
+  const id = ok(u.searchParams.get("v"));
+  return id ? { id, shorts: false } : null;
+}
 
 export const PAGE_STATUS_LABEL: Record<MoaPageStatus, string> = {
   DRAFT: "비공개",
@@ -58,6 +113,12 @@ export const blockDataSchema = z
   .object({
     // LINK 스타일
     style: z.enum(LINK_STYLES).optional(),
+    // GROUP — 방문자 화면에 그룹 이름을 보일지 (0066)
+    showTitle: z.boolean().optional(),
+    // DIVIDER 선 모양 (0066)
+    line: z.enum(DIVIDER_LINES).optional(),
+    // 스티커 — LINK · PRODUCT · BANNER (0066)
+    stickers: z.array(z.enum(STICKERS)).max(3).optional(),
     // SOCIAL
     items: z.array(socialItemSchema).max(12).optional(),
     // AUTO_SECTION · 상품 묶음 표시 방식
@@ -112,6 +173,8 @@ export interface MoaBlockView {
   linkCheckedAt: string | null;
   /** 관리자가 끄면서 "재입고되면 다시 켜기"를 고른 카드 (0065) */
   reenableOnRestock: boolean;
+  /** 들어 있는 그룹 (0066) */
+  groupId: string | null;
 }
 
 export interface MoaPageView {
@@ -124,5 +187,8 @@ export interface MoaPageView {
   status: MoaPageStatus;
   hideSoldOut: boolean;
   autoLimit: number;
+  /** 한줄공지 — 비우면 꺼짐 (0066) */
+  noticeText: string;
+  noticeUrl: string | null;
   blocks: MoaBlockView[];
 }
