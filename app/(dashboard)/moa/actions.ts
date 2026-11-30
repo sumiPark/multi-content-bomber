@@ -4,6 +4,8 @@ import { revalidatePath, updateTag } from "next/cache";
 import { z } from "zod";
 import { MOA_CACHE_TAG } from "@/lib/moa/public";
 import { normalizeSlug, slugProblem } from "@/lib/moa/slug";
+import { applyLinks } from "@/lib/moa/content-links";
+import { PAGE_RESTORE_FIELDS, recordHistory, type Snapshot } from "@/lib/moa/history";
 import { checkLinksOfPage } from "@/lib/moa/link-check";
 import { isShopCode, refreshProductStatuses, type ProductRef } from "@/lib/moa/stock";
 import { DEFAULT_THEME, themeSchema } from "@/lib/moa/theme";
@@ -55,41 +57,6 @@ function refreshViews(...pageIds: string[]) {
 // 변경 이력 (0064) — 바꾸기 직전 상태를 남긴다. 되돌리기는 그 상태로 돌아간다.
 // 주소(slug)와 공개 상태는 되돌리지 않는다(옛 주소 연결 · 공개 여부는 따로 정하는 일이라).
 // ---------------------------------------------------------------------
-
-const PAGE_RESTORE_FIELDS = ["title", "bio", "avatar_url", "theme", "hide_sold_out", "auto_limit"] as const;
-
-interface Snapshot {
-  page: Partial<Database["public"]["Tables"]["moa_pages"]["Row"]>;
-  blocks: Database["public"]["Tables"]["moa_blocks"]["Row"][];
-}
-
-async function takeSnapshot(service: Service, pageId: string): Promise<Snapshot> {
-  const [{ data: page }, { data: blocks }] = await Promise.all([
-    service.from("moa_pages").select(PAGE_RESTORE_FIELDS.join(", ")).eq("id", pageId).single(),
-    service.from("moa_blocks").select("*").eq("page_id", pageId).is("deleted_at", null),
-  ]);
-  return { page: (page ?? {}) as Snapshot["page"], blocks: blocks ?? [] };
-}
-
-/** 바꾸기 전에 부른다. 이력 저장이 실패해도 원래 작업은 막지 않는다. */
-async function recordHistory(service: Service, auth: Auth, pageIds: string[], action: string, summary: string) {
-  for (const pageId of new Set(pageIds)) {
-    try {
-      const snapshot = await takeSnapshot(service, pageId);
-      const { error } = await service.from("moa_history").insert({
-        page_id: pageId,
-        organization_id: auth.organizationId,
-        actor: auth.userId,
-        action,
-        summary: summary.slice(0, 200),
-        snapshot: snapshot as unknown as Json,
-      });
-      if (error) console.error("[moa] 변경 이력 저장 실패:", error.message);
-    } catch (err) {
-      console.error("[moa] 변경 이력 저장 실패:", err);
-    }
-  }
-}
 
 /** 공통 블록이면 같은 묶음의 모든 블록(지우지 않은 것), 아니면 그 블록 하나 */
 async function sharedGroup(service: Service, block: Database["public"]["Tables"]["moa_blocks"]["Row"]) {
@@ -607,8 +574,16 @@ export async function updateBlock(input: {
   }
 }
 
-/** 켜기 · 끄기 · 고정 (관리자 값 — 판매 상태와 따로 저장). 켜기 · 끄기는 공통 블록 묶음 전체에 적용한다. */
-export async function toggleBlock(input: { blockId: string; enabled?: boolean; pinned?: boolean }): Promise<ActionResult<{ pages: number }>> {
+/**
+ * 켜기 · 끄기 · 고정 (관리자 값 — 판매 상태와 따로 저장). 켜기 · 끄기는 공통 블록 묶음 전체에 적용한다.
+ * reenableOnRestock: 판매 중이 아닌 상품 카드를 끌 때 "재입고되면 다시 켜기"(0065). 판매 중인 상품이면 무시한다.
+ */
+export async function toggleBlock(input: {
+  blockId: string;
+  enabled?: boolean;
+  pinned?: boolean;
+  reenableOnRestock?: boolean;
+}): Promise<ActionResult<{ pages: number; reenable: boolean }>> {
   const auth = await authorize();
   if ("error" in auth) return { ok: false, error: auth.error };
   try {
@@ -619,15 +594,35 @@ export async function toggleBlock(input: { blockId: string; enabled?: boolean; p
       const { error } = await service.from("moa_blocks").update({ pinned: input.pinned }).eq("id", block.id);
       if (error) return { ok: false, error: `바꾸지 못했어요: ${error.message}` };
       refreshViews(block.page_id);
-      return { ok: true, pages: 1 };
+      return { ok: true, pages: 1, reenable: false };
     }
-    if (typeof input.enabled !== "boolean") return { ok: true, pages: 1 };
+    if (typeof input.enabled !== "boolean") return { ok: true, pages: 1, reenable: false };
+    // 재입고되면 다시 켜기 — 상품 카드이고 지금 판매 중이 아닐 때만
+    let reenable = false;
+    if (!input.enabled && input.reenableOnRestock && block.kind === "PRODUCT" && isShopCode(block.shop_code) && block.shop_product_id != null) {
+      const { data: st } = await service
+        .from("moa_product_status")
+        .select("landing_status")
+        .eq("shop_code", block.shop_code)
+        .eq("shop_product_id", block.shop_product_id)
+        .maybeSingle();
+      reenable = st?.landing_status !== "on_sale";
+    }
     const group = await sharedGroup(service, block);
-    await recordHistory(service, auth, group.map((b) => b.page_id), "BLOCK_TOGGLE", `${blockLabel(block)} ${input.enabled ? "켬" : "끔"}`);
-    const { error } = await service.from("moa_blocks").update({ enabled: input.enabled }).in("id", group.map((b) => b.id));
+    await recordHistory(
+      service,
+      auth,
+      group.map((b) => b.page_id),
+      "BLOCK_TOGGLE",
+      `${blockLabel(block)} ${input.enabled ? "켬" : reenable ? "끔(재입고되면 켬)" : "끔"}`,
+    );
+    const { error } = await service
+      .from("moa_blocks")
+      .update({ enabled: input.enabled, reenable_on_restock: reenable })
+      .in("id", group.map((b) => b.id));
     if (error) return { ok: false, error: `바꾸지 못했어요: ${error.message}` };
     refreshViews(...group.map((b) => b.page_id));
-    return { ok: true, pages: new Set(group.map((b) => b.page_id)).size };
+    return { ok: true, pages: new Set(group.map((b) => b.page_id)).size, reenable };
   } catch (err) {
     return fail(err);
   }
@@ -717,6 +712,115 @@ export async function recheckPageLinks(input: { pageId: string }): Promise<Actio
     const result = await checkLinksOfPage(service, page.id, Date.now() + 40_000);
     refreshViews(page.id);
     return { ok: true, ...result };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+// ---------------------------------------------------------------------
+// 콘텐츠 연동 (0065) — 콘텐츠 생성 마지막 단계에서 고른 상품을 계정 모아링크에 올린다
+// ---------------------------------------------------------------------
+
+const contentLinkSchema = z.object({
+  contentId: uuid,
+  /** 모아링크에 올릴 계정(마법사 1단계에서 고른 계정 중 스위치를 켠 것) */
+  accountIds: z.array(uuid).min(1).max(20),
+  products: z
+    .array(
+      z.object({
+        shop: z.enum(SHOP_CODES as [ShopCode, ...ShopCode[]]),
+        productId: z.number().int().positive(),
+        intro: z.string().trim().max(300).default(""),
+      }),
+    )
+    .min(1, "상품을 골라 주세요.")
+    .max(10, "상품은 10개까지 고를 수 있어요."),
+  reveal: z.enum(["POSTED", "NOW", "AT"]),
+  revealAt: z.string().nullable().default(null),
+});
+
+export async function linkContentToMoa(
+  input: z.input<typeof contentLinkSchema>,
+): Promise<ActionResult<{ pages: number; applied: number }>> {
+  const auth = await authorize();
+  if ("error" in auth) return { ok: false, error: auth.error };
+  const parsed = contentLinkSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "입력을 확인해 주세요." };
+  const { contentId, accountIds, products, reveal } = parsed.data;
+  const revealAt = reveal === "AT" ? parsed.data.revealAt : null;
+  if (reveal === "AT" && (!revealAt || Number.isNaN(Date.parse(revealAt)))) return { ok: false, error: "카드 공개 시각을 골라 주세요." };
+  try {
+    const service = createServiceClient();
+    const { data: content } = await service.from("contents").select("id, organization_id").eq("id", contentId).maybeSingle();
+    if (!content || content.organization_id !== auth.organizationId) return { ok: false, error: "콘텐츠를 찾을 수 없어요." };
+    const { data: pages } = await service
+      .from("moa_pages")
+      .select("id, social_account_id")
+      .eq("organization_id", auth.organizationId)
+      .in("social_account_id", accountIds);
+    if (!pages?.length) return { ok: false, error: "고른 계정에 모아링크 페이지가 없어요." };
+
+    const rows: Database["public"]["Tables"]["moa_content_links"]["Insert"][] = [];
+    for (const page of pages) {
+      for (const [i, p] of products.entries()) {
+        rows.push({
+          organization_id: auth.organizationId,
+          content_id: contentId,
+          social_account_id: page.social_account_id!,
+          page_id: page.id,
+          shop_code: p.shop,
+          shop_product_id: p.productId,
+          intro: p.intro,
+          sort: i,
+          reveal,
+          reveal_at: revealAt ? new Date(revealAt).toISOString() : null,
+          status: "PENDING",
+          created_by: auth.userId,
+        });
+      }
+    }
+    const { data: saved, error } = await service
+      .from("moa_content_links")
+      .upsert(rows, { onConflict: "content_id,page_id,shop_code,shop_product_id" })
+      .select("*");
+    if (error) return { ok: false, error: `모아링크 연결을 저장하지 못했어요: ${error.message}` };
+
+    // 공개 대기 카드에도 이름 · 사진이 보이게 상품을 한 번 조회한다
+    await checkProductSoon(service, products.map((p) => ({ shop: p.shop, id: p.productId })));
+
+    let applied = 0;
+    if (reveal === "NOW" && saved?.length) {
+      const r = await applyLinks(service, saved);
+      applied = r.applied;
+      refreshViews(...r.pageIds);
+    } else {
+      // 게시되면 · 정한 시각 공개는 발행 워커(lib/post-publish.ts)와 3분 점검이 한다
+      revalidatePath("/moa");
+    }
+    return { ok: true, pages: pages.length, applied };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** 공개 대기 카드 하나를 공개하지 않기로 (게시 · 다른 카드는 그대로) */
+export async function cancelContentLink(input: { linkId: string }): Promise<ActionResult> {
+  const auth = await authorize();
+  if ("error" in auth) return { ok: false, error: auth.error };
+  if (!uuid.safeParse(input.linkId).success) return { ok: false, error: "카드를 다시 골라 주세요." };
+  try {
+    const service = createServiceClient();
+    const { data: link } = await service.from("moa_content_links").select("id, page_id, organization_id, status").eq("id", input.linkId).maybeSingle();
+    if (!link || link.organization_id !== auth.organizationId) return { ok: false, error: "카드를 찾을 수 없어요." };
+    if (link.status !== "PENDING") return { ok: false, error: "이미 공개됐거나 취소된 카드예요." };
+    const { error } = await service
+      .from("moa_content_links")
+      .update({ status: "CANCELLED", last_error: "관리자가 공개하지 않기로 함" })
+      .eq("id", link.id)
+      .eq("status", "PENDING");
+    if (error) return { ok: false, error: `바꾸지 못했어요: ${error.message}` };
+    revalidatePath(`/moa/${link.page_id}`);
+    return { ok: true };
   } catch (err) {
     return fail(err);
   }

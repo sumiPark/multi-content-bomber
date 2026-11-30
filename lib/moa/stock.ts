@@ -86,6 +86,21 @@ export async function refreshProductStatuses(
           if (error) throw new Error(error.message);
           result.checked++;
           if (changed) result.changed++;
+          // 재입고 — 관리자가 "재입고되면 다시 켜기"로 끈 카드를 켠다(0065)
+          if (statusChanged && row.landing_status === "on_sale") {
+            const { data: revived } = await service
+              .from("moa_blocks")
+              .update({ enabled: true, reenable_on_restock: false })
+              .eq("shop_code", ref.shop)
+              .eq("shop_product_id", ref.id)
+              .eq("reenable_on_restock", true)
+              .is("deleted_at", null)
+              .select("id");
+            if (revived?.length) {
+              console.log(`[moa] 재입고로 카드 ${revived.length}개를 다시 켰어요 (${key})`);
+              if (!changed) result.changed++;
+            }
+          }
         } catch (err) {
           result.failed++;
           const message = err instanceof Error ? err.message : String(err);

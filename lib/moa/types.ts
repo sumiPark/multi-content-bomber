@@ -99,6 +99,8 @@ export interface MoaBlockView {
   linkStatus: "ok" | "broken" | null;
   linkError: string | null;
   linkCheckedAt: string | null;
+  /** 관리자가 끄면서 "재입고되면 다시 켜기"를 고른 카드 (0065) */
+  reenableOnRestock: boolean;
 }
 
 export interface MoaPageView {

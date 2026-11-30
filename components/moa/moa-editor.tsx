@@ -13,7 +13,7 @@ import type { BlockTotals, DayPoint, PageTotals } from "@/lib/moa/stats";
 import type { MoaTheme } from "@/lib/moa/theme";
 import { PAGE_STATUS_LABEL, type MoaBlockKind, type MoaPageView as PageData } from "@/lib/moa/types";
 import { cn } from "@/lib/utils";
-import { BlockList } from "./block-list";
+import { BlockList, type MoaPendingLink } from "./block-list";
 import { MoaCampaigns, type MoaCampaignsData } from "./moa-campaigns";
 import { DesignForm } from "./design-form";
 import { MoaHistory, type MoaHistoryEntry } from "./moa-history";
@@ -52,6 +52,8 @@ export function MoaEditor({
   otherPages,
   stats,
   sharedPages,
+  pendingLinks,
+  blockContent,
   history,
   campaigns,
 }: {
@@ -65,6 +67,10 @@ export function MoaEditor({
   stats: MoaStatsView | null;
   /** 공통 블록 묶음 → 같은 블록이 들어 있는 다른 페이지 이름 */
   sharedPages: Record<string, string[]>;
+  /** 콘텐츠 생성에서 연결해 공개를 기다리는 카드 (0065) */
+  pendingLinks: MoaPendingLink[];
+  /** 블록 id → 그 카드를 연결한 콘텐츠 이름 */
+  blockContent: Record<string, string>;
   history: MoaHistoryEntry[] | null;
   campaigns: MoaCampaignsData | null;
 }) {
@@ -202,7 +208,15 @@ export function MoaEditor({
         <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_400px]">
           <div className="min-w-0">
             {tab === "blocks" && (
-              <BlockList page={page} organizationId={organizationId} canManage={canManage} otherPages={otherPages} sharedPages={sharedPages} />
+              <BlockList
+                page={page}
+                organizationId={organizationId}
+                canManage={canManage}
+                otherPages={otherPages}
+                sharedPages={sharedPages}
+                pendingLinks={pendingLinks}
+                blockContent={blockContent}
+              />
             )}
             {tab === "design" && (
               <DesignForm page={page} organizationId={organizationId} canManage={canManage} otherPages={otherPages} onDraft={setDraftTheme} />

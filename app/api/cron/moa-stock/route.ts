@@ -1,5 +1,6 @@
 import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
+import { sweepPendingLinks } from "@/lib/moa/content-links";
 import { checkDueLinks } from "@/lib/moa/link-check";
 import { MOA_CACHE_TAG } from "@/lib/moa/public";
 import { dueProductRefs, refreshProductStatuses } from "@/lib/moa/stock";
@@ -30,9 +31,14 @@ export async function POST(request: Request) {
 
   try {
     const started = Date.now();
+    // 콘텐츠 연동 공개 대기(0065) — 정한 시각 공개 · 발행 워커에서 놓친 공개 · 취소 정리. 실패해도 판매 상태 점검은 한다.
+    const content = await sweepPendingLinks(service, started + 20_000).catch((err) => {
+      console.error("[moa-stock] 콘텐츠 연동 처리 실패:", err);
+      return { applied: 0, cancelled: 0, pageIds: [] as string[] };
+    });
     const refs = await dueProductRefs(service, RECHECK_MS, LIMIT);
     const result = await refreshProductStatuses(service, refs, started + 40_000);
-    if (result.changed > 0) revalidateTag(MOA_CACHE_TAG, { expire: 0 });
+    if (result.changed > 0 || content.applied > 0) revalidateTag(MOA_CACHE_TAG, { expire: 0 });
     // 남는 시간에 깨진 링크 점검(하루 한 번 대상, 0064). 실패해도 판매 상태 결과는 그대로 돌려준다.
     let links = { checked: 0, broken: 0 };
     if (Date.now() < started + 40_000) {
@@ -41,8 +47,8 @@ export async function POST(request: Request) {
         return links;
       });
     }
-    console.log("[moa-stock]", JSON.stringify({ due: refs.length, ...result, links }));
-    return NextResponse.json({ due: refs.length, ...result, links });
+    console.log("[moa-stock]", JSON.stringify({ due: refs.length, ...result, links, content }));
+    return NextResponse.json({ due: refs.length, ...result, links, content });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error("[moa-stock]", message);

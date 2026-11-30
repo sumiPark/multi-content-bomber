@@ -18,8 +18,10 @@ import {
   Sparkles,
   Store,
   Trash2,
+  Clock,
+  X,
 } from "lucide-react";
-import { deleteBlock, reorderBlocks, toggleBlock } from "@/app/(dashboard)/moa/actions";
+import { cancelContentLink, deleteBlock, reorderBlocks, toggleBlock } from "@/app/(dashboard)/moa/actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -40,6 +42,31 @@ const KIND_ICON: Record<MoaBlockKind, typeof Store> = {
   SOCIAL: MessageCircle,
   AUTO_SECTION: Sparkles,
 };
+
+/** 콘텐츠 생성에서 연결해 공개를 기다리는 카드 (0065) */
+export interface MoaPendingLink {
+  id: string;
+  productName: string;
+  imageUrl: string | null;
+  price: number | null;
+  landingStatus: string | null;
+  contentTitle: string;
+  reveal: "POSTED" | "NOW" | "AT";
+  revealAt: string | null;
+  /** 이 계정 게시가 끝났는지 */
+  posted: boolean;
+  lastError: string | null;
+}
+
+function shortTime(iso: string): string {
+  return new Date(iso).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function pendingLabel(l: MoaPendingLink): string {
+  if (l.reveal === "AT" && l.revealAt) return l.posted ? `${shortTime(l.revealAt)}에 공개` : `${shortTime(l.revealAt)} 이후 게시되면 공개`;
+  if (l.reveal === "NOW") return "공개 다시 시도 중";
+  return l.posted ? "곧 공개" : "게시되면 공개";
+}
 
 const ADDABLE: Exclude<MoaBlockKind, "AUTO_SECTION">[] = ["PRODUCT", "LINK", "BANNER", "HEADING", "SOCIAL"];
 
@@ -63,18 +90,25 @@ export function BlockList({
   canManage,
   otherPages,
   sharedPages,
+  pendingLinks,
+  blockContent,
 }: {
   page: MoaPageView;
   organizationId: string;
   canManage: boolean;
   otherPages: { id: string; label: string }[];
   sharedPages: Record<string, string[]>;
+  pendingLinks: MoaPendingLink[];
+  blockContent: Record<string, string>;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [form, setForm] = useState<BlockFormTarget | null>(null);
   const [removing, setRemoving] = useState<MoaBlockView | null>(null);
   const [removeAll, setRemoveAll] = useState(false);
+  // 판매 중이 아닌 상품 카드를 끌 때 — 재입고되면 다시 켤지 묻는다 (0065)
+  const [turningOff, setTurningOff] = useState<MoaBlockView | null>(null);
+  const [reenable, setReenable] = useState(true);
   const sharedWith = (b: MoaBlockView | null): string[] => (b?.sharedKey ? (sharedPages[b.sharedKey] ?? []) : []);
   const [adding, setAdding] = useState(false);
   // 미리보기와 상태 배지가 같은 시각을 쓰게 한 번만 잰다
@@ -171,7 +205,9 @@ export function BlockList({
               </Badge>
             )}
             {b.linkStatus === "broken" && <Badge variant="destructive">링크 열리지 않음</Badge>}
+            {!b.enabled && b.reenableOnRestock && <Badge variant="default">재입고되면 켜짐</Badge>}
           </div>
+          {blockContent[b.id] && <p className="mt-0.5 truncate text-xs text-muted-foreground">“{blockContent[b.id]}” 콘텐츠에서 연결</p>}
           {b.linkStatus === "broken" && b.linkError && <p className="mt-0.5 text-xs text-risk">{b.linkError}</p>}
         </div>
         {canManage && (
@@ -194,9 +230,15 @@ export function BlockList({
               aria-label={b.enabled ? "끄기" : "켜기"}
               title={b.enabled ? "끄기(숨김)" : "켜기"}
               disabled={pending}
-              onClick={() =>
-                run(() => toggleBlock({ blockId: b.id, enabled: !b.enabled }), withPages(b.enabled ? "껐어요. 방문자에게 안 보여요." : "켰어요."))
-              }
+              onClick={() => {
+                // 판매 중이 아닌 상품 카드를 끌 때만 "재입고되면 다시 켜기"를 묻는다
+                if (b.enabled && b.kind === "PRODUCT" && b.product?.landingStatus !== "on_sale") {
+                  setReenable(true);
+                  setTurningOff(b);
+                  return;
+                }
+                run(() => toggleBlock({ blockId: b.id, enabled: !b.enabled }), withPages(b.enabled ? "껐어요. 방문자에게 안 보여요." : "켰어요."));
+              }}
             >
               {b.enabled ? <Eye /> : <EyeOff />}
             </Button>
@@ -275,7 +317,53 @@ export function BlockList({
               {row(b, { draggable: true })}
               {b.kind === "AUTO_SECTION" && (
                 <div className="mx-3 mb-3 rounded-md border border-dashed bg-surface-2/60">
-                  {auto.length === 0 ? (
+                  {pendingLinks.length > 0 && (
+                    <div className="divide-y border-b">
+                      {pendingLinks.map((l) => (
+                        <div key={l.id} className="flex items-center gap-2.5 px-3 py-2.5">
+                          <span className="w-4 shrink-0" />
+                          {l.imageUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={l.imageUrl} alt="" className="size-9 shrink-0 rounded-md object-cover opacity-70" />
+                          ) : (
+                            <span className="grid size-9 shrink-0 place-items-center rounded-md bg-surface-3 text-ink-2">
+                              <Store className="size-4" />
+                            </span>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium">{l.productName}</p>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                              {l.price != null && <span className="text-xs text-muted-foreground tabular-nums">{formatPrice(l.price)}</span>}
+                              <Badge variant="warn">
+                                <Clock />
+                                {pendingLabel(l)}
+                              </Badge>
+                              {l.landingStatus && l.landingStatus !== "on_sale" && (
+                                <Badge variant="secondary">{LANDING_STATUS_LABEL[l.landingStatus] ?? l.landingStatus}</Badge>
+                              )}
+                            </div>
+                            <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                              {l.contentTitle ? `“${l.contentTitle}” 콘텐츠 · ` : ""}아직 방문자에게 안 보여요
+                              {l.lastError ? ` · 마지막 시도 실패: ${l.lastError}` : ""}
+                            </p>
+                          </div>
+                          {canManage && (
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label="공개하지 않기"
+                              title="공개하지 않기"
+                              disabled={pending}
+                              onClick={() => run(() => cancelContentLink({ linkId: l.id }), "이 카드는 공개하지 않아요. 게시는 그대로예요.")}
+                            >
+                              <X />
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {auto.length === 0 && pendingLinks.length > 0 ? null : auto.length === 0 ? (
                     <p className="px-3 py-4 text-center text-xs text-muted-foreground">
                       아직 상품이 없어요. 콘텐츠 연동을 붙이면 발행한 상품이 여기에 자동으로 쌓여요. 지금은 “블록 추가 → 최근 소개한 상품에 추가”로 직접 넣을 수 있어요.
                     </p>
@@ -307,6 +395,37 @@ export function BlockList({
           onClose={() => setForm(null)}
         />
       )}
+
+      <ConfirmDialog
+        open={!!turningOff}
+        title="이 카드를 끌까요?"
+        confirmLabel="끄기"
+        pending={pending}
+        onConfirm={() => {
+          const b = turningOff;
+          if (!b) return;
+          setTurningOff(null);
+          run(
+            () => toggleBlock({ blockId: b.id, enabled: false, reenableOnRestock: reenable }),
+            (res) => {
+              const base = res.reenable ? "껐어요. 재입고되면 다시 켜요." : "껐어요. 방문자에게 안 보여요.";
+              return res.pages > 1 ? `${base} 공통 블록이라 ${res.pages}개 페이지에 같이 적용했어요.` : base;
+            },
+          );
+        }}
+        onClose={() => setTurningOff(null)}
+      >
+        <p className="text-sm text-ink-2">“{turningOff ? blockName(turningOff) : ""}”을(를) 방문자에게 안 보이게 해요.</p>
+        <label className="mt-3 flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={reenable} onChange={(e) => setReenable(e.target.checked)} />
+          <span>
+            재입고되면 다시 켜기
+            <span className="block text-xs text-muted-foreground">
+              지금 판매 중이 아니라서 물어봐요. 판매 상태 점검(3분마다)에서 판매 중이 확인되면 자동으로 켜요. 다른 이유로 내리는 거라면 체크를 풀어 주세요.
+            </span>
+          </span>
+        </label>
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={!!removing}

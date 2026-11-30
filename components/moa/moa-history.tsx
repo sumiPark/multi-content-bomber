@@ -31,6 +31,7 @@ const ACTION_LABEL: Record<string, string> = {
   BLOCK_DELETE: "블록 지움",
   REORDER: "순서",
   RESTORE: "되돌리기",
+  CONTENT_LINK: "콘텐츠 연동",
 };
 
 export function MoaHistory({ entries, canManage }: { entries: MoaHistoryEntry[]; canManage: boolean }) {

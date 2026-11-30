@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import type { MoaWizardPage } from "@/components/upload/wizard/moa-link-box";
 import { UploadWizard } from "@/components/upload/wizard/upload-wizard";
 import { captionsSchema } from "@/lib/ai/caption-generator";
 import { getCurrentProfile, getServerSupabase, getSessionUser } from "@/lib/auth";
@@ -169,6 +170,33 @@ export default async function UploadPage({
 
   const initialDraft = draftId ? await loadDraft(supabase, draftId) : null;
 
+  // 모아링크 콘텐츠 연동(0065) — 관리자 · 매니저만. 계정마다 페이지와, 그 페이지에서 꺼 둔 상품 카드.
+  let moaPages: Record<string, MoaWizardPage> | null = null;
+  if (profile.role === "ADMIN" || profile.role === "MANAGER") {
+    const { data: pages } = await supabase.from("moa_pages").select("id, social_account_id, slug, status");
+    const pageIds = (pages ?? []).map((p) => p.id);
+    const { data: offBlocks } = pageIds.length
+      ? await supabase
+          .from("moa_blocks")
+          .select("page_id, shop_code, shop_product_id")
+          .in("page_id", pageIds)
+          .eq("kind", "PRODUCT")
+          .eq("in_auto_section", true)
+          .eq("enabled", false)
+          .is("deleted_at", null)
+      : { data: [] };
+    moaPages = {};
+    for (const p of pages ?? []) {
+      if (!p.social_account_id) continue;
+      moaPages[p.social_account_id] = {
+        pageId: p.id,
+        slug: p.slug,
+        status: p.status,
+        offProducts: (offBlocks ?? []).filter((b) => b.page_id === p.id).map((b) => `${b.shop_code}:${b.shop_product_id}`),
+      };
+    }
+  }
+
   return (
     <main className="p-4 sm:p-6 space-y-6">
       <header>
@@ -192,6 +220,7 @@ export default async function UploadPage({
         accountGroups={groupsRes.data ?? []}
         presets={presetsRes.data ?? []}
         seriesOptions={seriesOptions}
+        moaPages={moaPages}
       />
     </main>
   );

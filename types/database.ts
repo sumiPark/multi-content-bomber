@@ -3350,6 +3350,7 @@ export type Database = {
           link_status: "ok" | "broken" | null
           link_checked_at: string | null
           link_error: string | null
+          reenable_on_restock: boolean
           deleted_at: string | null
           created_at: string
           updated_at: string
@@ -3380,6 +3381,7 @@ export type Database = {
           link_status?: "ok" | "broken" | null
           link_checked_at?: string | null
           link_error?: string | null
+          reenable_on_restock?: boolean
           deleted_at?: string | null
           created_at?: string
           updated_at?: string
@@ -3491,6 +3493,53 @@ export type Database = {
         Relationships: []
       }
       // 모아링크 (0064)
+      // 모아링크 콘텐츠 연동 (0065)
+      moa_content_links: {
+        Row: {
+          id: string
+          organization_id: string
+          content_id: string
+          social_account_id: string
+          page_id: string
+          shop_code: string
+          shop_product_id: number
+          intro: string
+          sort: number
+          reveal: "POSTED" | "NOW" | "AT"
+          reveal_at: string | null
+          status: "PENDING" | "DONE" | "CANCELLED"
+          posted_at: string | null
+          block_id: string | null
+          done_at: string | null
+          attempts: number
+          last_error: string | null
+          created_by: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          organization_id: string
+          content_id: string
+          social_account_id: string
+          page_id: string
+          shop_code: string
+          shop_product_id: number
+          intro?: string
+          sort?: number
+          reveal?: "POSTED" | "NOW" | "AT"
+          reveal_at?: string | null
+          status?: "PENDING" | "DONE" | "CANCELLED"
+          posted_at?: string | null
+          block_id?: string | null
+          done_at?: string | null
+          attempts?: number
+          last_error?: string | null
+          created_by?: string | null
+          created_at?: string
+        }
+        Update: Partial<Database["public"]["Tables"]["moa_content_links"]["Insert"]>
+        Relationships: []
+      }
       moa_campaigns: {
         Row: {
           id: string

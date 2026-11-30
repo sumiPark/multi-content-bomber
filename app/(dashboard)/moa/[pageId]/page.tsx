@@ -3,7 +3,8 @@ import type { MoaCampaignsData } from "@/components/moa/moa-campaigns";
 import { MoaEditor, type MoaStatsView } from "@/components/moa/moa-editor";
 import type { MoaHistoryEntry } from "@/components/moa/moa-history";
 import { getCurrentProfile, getServerSupabase, getSessionUser } from "@/lib/auth";
-import { loadPageView } from "@/lib/moa/load";
+import type { MoaPendingLink } from "@/components/moa/block-list";
+import { loadPageView, loadStatusMap, productKey } from "@/lib/moa/load";
 import { publicUrl } from "@/lib/moa/slug";
 import { pageDetailStats, pageTotals, rangeStart, rollupToday } from "@/lib/moa/stats";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -88,6 +89,44 @@ export default async function Page({ params, searchParams }: Props) {
     }
   }
 
+  // 콘텐츠 연동(0065) — 공개 대기 카드 + 공개된 카드가 어느 콘텐츠에서 왔는지
+  const { data: linkRows } = await service
+    .from("moa_content_links")
+    .select("id, content_id, shop_code, shop_product_id, reveal, reveal_at, status, posted_at, block_id, last_error, created_at")
+    .eq("page_id", row.id)
+    .in("status", ["PENDING", "DONE"])
+    .order("created_at", { ascending: false })
+    .limit(200);
+  const linkContentIds = [...new Set((linkRows ?? []).map((l) => l.content_id))];
+  const [{ data: linkContents }, linkStatus] = await Promise.all([
+    linkContentIds.length
+      ? service.from("contents").select("id, internal_title, created_at").in("id", linkContentIds)
+      : Promise.resolve({ data: [] as { id: string; internal_title: string | null; created_at: string }[] }),
+    loadStatusMap(service, (linkRows ?? []).filter((l) => l.status === "PENDING")),
+  ]);
+  const contentTitle = new Map((linkContents ?? []).map((c) => [c.id, c.internal_title?.trim() || "이름 없는 콘텐츠"]));
+  const blockContent: Record<string, string> = {};
+  for (const l of linkRows ?? []) {
+    if (l.status === "DONE" && l.block_id && !blockContent[l.block_id]) blockContent[l.block_id] = contentTitle.get(l.content_id) ?? "";
+  }
+  const pendingLinks: MoaPendingLink[] = (linkRows ?? [])
+    .filter((l) => l.status === "PENDING")
+    .map((l) => {
+      const st = linkStatus.get(productKey(l.shop_code, l.shop_product_id));
+      return {
+        id: l.id,
+        productName: st?.name ?? `상품 ${l.shop_product_id}`,
+        imageUrl: st?.image_url ?? null,
+        price: st?.price ?? null,
+        landingStatus: st?.landing_status ?? null,
+        contentTitle: contentTitle.get(l.content_id) ?? "",
+        reveal: l.reveal,
+        revealAt: l.reveal_at,
+        posted: !!l.posted_at,
+        lastError: l.last_error,
+      };
+    });
+
   let history: MoaHistoryEntry[] | null = null;
   if (tab === "history") {
     const { data: rows } = await supabase
@@ -148,6 +187,8 @@ export default async function Page({ params, searchParams }: Props) {
       otherPages={(others ?? []).map((o) => ({ id: o.id, label: o.title || o.slug }))}
       stats={stats}
       sharedPages={sharedPages}
+      pendingLinks={pendingLinks}
+      blockContent={blockContent}
       history={history}
       campaigns={campaigns}
     />

@@ -66,6 +66,15 @@ import {
   type ValidationResult,
 } from "@/lib/upload/validation";
 import { extractFirstFrame } from "@/lib/video/extract-frame";
+import { linkContentToMoa } from "@/app/(dashboard)/moa/actions";
+import { toast } from "@/components/ui/toast";
+import {
+  EMPTY_MOA_LINK,
+  MoaLinkBox,
+  moaTargetAccounts,
+  type MoaLinkState,
+  type MoaWizardPage,
+} from "./moa-link-box";
 import { StepIndicator } from "./step-indicator";
 
 const STEPS = [
@@ -123,6 +132,8 @@ interface UploadWizardProps {
   seriesOptions?: SeriesOption[];
   /** 보관함에서 '이어서 하기'로 열었을 때 임시 저장한 상태 (0033). */
   initialDraft?: WizardDraft | null;
+  /** 모아링크 콘텐츠 연동(0065) — 계정 id → 그 계정 모아링크 페이지. 관리자 · 매니저가 아니면 null(칸을 숨김). */
+  moaPages?: Record<string, MoaWizardPage> | null;
 }
 
 // 이어서 할 땐 원본 파일이 없어 다시 검증할 수 없다 — 저장할 때의 검증 결과를 지금 고른 플랫폼만큼
@@ -161,6 +172,7 @@ export function UploadWizard({
   presets = [],
   seriesOptions = [],
   initialDraft = null,
+  moaPages = null,
 }: UploadWizardProps) {
   const router = useRouter();
   const draft = initialDraft;
@@ -255,6 +267,8 @@ export function UploadWizard({
     draft?.draftSavedAt ?? null,
   );
   const [savingDraft, setSavingDraft] = useState(false);
+  // 상품 연결 · 모아링크(0065). 임시 저장에는 넣지 않는다(이어서 할 때 다시 고른다).
+  const [moaLink, setMoaLink] = useState<MoaLinkState>(EMPTY_MOA_LINK);
   const [completing, setCompleting] = useState(false);
   // '완료' 재진입 잠금 — state 반영(다음 렌더)보다 먼저 걸린다. 성공하면 페이지를
   // 벗어날 때까지 잠긴 채로 둔다(실패 시에만 해제).
@@ -768,6 +782,13 @@ export function UploadWizard({
       setError("이미 지난 시각이에요. 예약 시각을 다시 고르거나 '바로 올리기'를 골라 주세요.");
       return;
     }
+    const moaTargets = moaPages && moaLink.products.length > 0 ? moaTargetAccounts(moaLink, selectedAccounts, moaPages) : [];
+    if (moaTargets.length > 0 && moaLink.reveal === "AT" && !moaLink.revealAt) {
+      completingRef.current = false;
+      setCompleting(false);
+      setError("모아링크 카드 공개 시각을 골라 주세요.");
+      return;
+    }
     const seriesByAccount: Record<string, { seriesId: string; reply: boolean }> = {};
     for (const row of seriesRows) {
       const chosen = seriesChoice[row.account.id];
@@ -793,6 +814,23 @@ export function UploadWizard({
       setCompleting(false);
       setError(result.error);
       return;
+    }
+    // 모아링크 연결 — 실패해도 발행 등록은 그대로 두고 알려 준다(모아링크 화면에서 직접 추가할 수 있다).
+    if (moaTargets.length > 0) {
+      const moa = await linkContentToMoa({
+        contentId,
+        accountIds: moaTargets.map((a) => a.id),
+        products: moaLink.products.map((p) => ({ shop: p.shop, productId: p.productId, intro: p.intro })),
+        reveal: moaLink.reveal,
+        revealAt: moaLink.reveal === "AT" ? new Date(moaLink.revealAt).toISOString() : null,
+      }).catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
+      if (!moa.ok) toast(`게시는 등록했어요. 모아링크 연결은 하지 못했어요: ${moa.error}`, "risk");
+      else
+        toast(
+          moa.applied > 0
+            ? `모아링크 ${moa.pages}곳에 상품 카드를 공개했어요.`
+            : `모아링크 ${moa.pages}곳에 상품 카드를 준비했어요. ${moaLink.reveal === "AT" ? "정한 시각에" : "게시되면"} 공개해요.`,
+        );
     }
     // 성공 시엔 잠금을 풀지 않는다. router.push는 즉시 화면이 바뀌지 않아서,
     // 여기서 completing을 false로 되돌리면 이동 대기 중에 '완료' 버튼이 되살아나고
@@ -1042,6 +1080,18 @@ export function UploadWizard({
             onPrev={() => setStep(4)}
             onComplete={handleComplete}
             draftButton={draftButton}
+            moaSection={
+              moaPages ? (
+                <MoaLinkBox
+                  state={moaLink}
+                  onChange={setMoaLink}
+                  accounts={selectedAccounts}
+                  pages={moaPages}
+                  scheduled={scheduleMode === "scheduled"}
+                  disabled={completing}
+                />
+              ) : null
+            }
           />
         )}
       </section>
@@ -1058,6 +1108,18 @@ export function UploadWizard({
         captionMode={captionMode}
         scheduleMode={scheduleMode}
         scheduledAt={scheduledAt}
+        moaSummary={
+          moaPages
+            ? moaLink.products.length === 0
+              ? null
+              : {
+                  products: moaLink.products.length,
+                  pages: moaTargetAccounts(moaLink, selectedAccounts, moaPages).map((a) => a.display_name ?? "(이름 없음)"),
+                  reveal: moaLink.reveal,
+                  revealAt: moaLink.revealAt,
+                }
+            : undefined
+        }
       />
     </div>
   );
@@ -1130,6 +1192,7 @@ function WizardSummary({
   captionMode,
   scheduleMode,
   scheduledAt,
+  moaSummary,
 }: {
   className?: string;
   step: number;
@@ -1142,6 +1205,8 @@ function WizardSummary({
   captionMode: CaptionMode;
   scheduleMode: ScheduleMode;
   scheduledAt: string;
+  /** undefined면 줄을 숨김(모아링크를 못 쓰는 역할), null이면 상품 연결 안 함 */
+  moaSummary?: { products: number; pages: string[]; reveal: "POSTED" | "NOW" | "AT"; revealAt: string } | null;
 }) {
   const captionPlatforms = captionPlatformCount(captions);
   const rows: Array<{ label: string; value: React.ReactNode }> = [
@@ -1206,6 +1271,30 @@ function WizardSummary({
           <span className="text-faint">시각을 골라 주세요</span>
         ),
     },
+    ...(moaSummary === undefined
+      ? []
+      : [
+          {
+            label: "모아링크",
+            value: !moaSummary ? (
+              <span className="text-faint">상품 연결 안 함</span>
+            ) : (
+              <>
+                상품 {moaSummary.products}개 · 페이지 {moaSummary.pages.length}곳
+                <span className="block text-xs text-muted-foreground">
+                  {moaSummary.pages.length > 0 ? moaSummary.pages.join(", ") : "올릴 페이지 없음"} ·{" "}
+                  {moaSummary.reveal === "POSTED"
+                    ? "게시되면 공개"
+                    : moaSummary.reveal === "NOW"
+                      ? "지금 바로 공개"
+                      : moaSummary.revealAt
+                        ? `${formatLocalInput(moaSummary.revealAt)} 공개`
+                        : "공개 시각을 골라 주세요"}
+                </span>
+              </>
+            ),
+          },
+        ]),
   ];
   return (
     <aside
@@ -2320,6 +2409,7 @@ function Step5Schedule({
   onPrev,
   onComplete,
   draftButton,
+  moaSection,
 }: {
   scheduleMode: ScheduleMode;
   scheduledAt: string;
@@ -2337,6 +2427,8 @@ function Step5Schedule({
   onPrev: () => void;
   onComplete: () => void;
   draftButton: React.ReactNode;
+  /** 상품 연결 · 모아링크 칸 (0065) */
+  moaSection?: React.ReactNode;
 }) {
   // 누른 빠른 시각 — 날짜를 직접 바꾸면 해제한다. (값 비교에 현재 시각이 필요 없게 따로 기억)
   const [quickHour, setQuickHour] = useState<number | null>(null);
@@ -2498,6 +2590,8 @@ function Step5Schedule({
             </ul>
           </div>
         )}
+
+        {moaSection}
       </StepBody>
       <StepFooter>
         <div className="flex flex-wrap gap-2">
