@@ -16,9 +16,11 @@ import {
 //
 // access_type=offline + prompt=consent 둘 다 있어야 refresh_token이 발급됨.
 // 한 번 동의한 사용자는 prompt 없으면 refresh_token이 안 와서 만료 후 재연동 필요.
+// youtube.force-ssl — 게시물 댓글 자동화(0062)의 첫 댓글 · 답글 쓰기 · 댓글 읽기. 이 권한 없이 연결한 채널은 다시 연결해야 한다.
 const SCOPES = [
   "https://www.googleapis.com/auth/youtube.upload",
   "https://www.googleapis.com/auth/youtube.readonly",
+  "https://www.googleapis.com/auth/youtube.force-ssl",
 ].join(" ");
 
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -399,6 +401,8 @@ export const youtube: PlatformAdapter = {
         displayName: channel.snippet?.title ?? null,
         avatarUrl: channel.snippet?.thumbnails?.default?.url ?? null,
       },
+      // 실제로 동의된 권한 — 댓글 권한(force-ssl)이 있는지 화면에서 확인한다
+      grantedScopes: tokenData.scope ? tokenData.scope.split(" ").filter(Boolean) : null,
     };
   },
 

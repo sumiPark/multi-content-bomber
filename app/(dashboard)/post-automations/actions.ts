@@ -6,6 +6,7 @@ import { z } from "zod";
 import { decryptToken } from "@/lib/crypto";
 import { InstagramApiError, listInstagramMedia } from "@/lib/platforms/instagram-comments";
 import { subscribeAccountWebhooks } from "@/lib/platforms/instagram-messages";
+import { YouTubeApiError, listRecentVideos } from "@/lib/platforms/youtube-comments";
 import {
   configSchema,
   normalizeForPlatform,
@@ -15,6 +16,7 @@ import {
   type ConfigErrors,
 } from "@/lib/post-automations/config";
 import {
+  loadAccount,
   loadProduct,
   parseConfig,
   postFirstComment,
@@ -54,6 +56,12 @@ async function authorize(): Promise<Auth | { error: string }> {
 }
 
 function toMessage(err: unknown): string {
+  if (err instanceof YouTubeApiError) {
+    if (err.kind === "TOKEN") return "유튜브 연결이 끊겼어요. 계정 연동에서 다시 연결해 주세요.";
+    if (err.kind === "PERMISSION") return "유튜브 댓글 권한이 없어요. 계정 연동에서 유튜브 채널을 다시 연결해 주세요.";
+    if (err.kind === "RATE_LIMIT") return "유튜브 일일 할당량을 넘었어요. 내일 다시 시도해 주세요.";
+    return `유튜브 오류: ${err.message}`;
+  }
   if (err instanceof InstagramApiError) {
     if (err.kind === "TOKEN") return "계정 토큰이 만료됐어요. 계정 연동에서 다시 연결해 주세요.";
     if (err.kind === "RATE_LIMIT") return "인스타 호출 한도를 넘었어요. 잠시 뒤 다시 시도해 주세요.";
@@ -102,13 +110,29 @@ export async function listRecentPosts(socialAccountId: string): Promise<ActionRe
   const service = createServiceClient();
   const account = await loadOwnAccount(service, auth, socialAccountId);
   if (!account) return { ok: false, error: "계정을 찾을 수 없어요." };
-  if (account.platform !== "INSTAGRAM") return { ok: false, error: "지금은 인스타그램 계정만 켤 수 있어요." };
+  if (account.platform !== "INSTAGRAM" && account.platform !== "YOUTUBE") return { ok: false, error: "인스타그램 · 유튜브 계정만 켤 수 있어요." };
   if (account.disconnected_at || !account.is_active || !account.access_token_encrypted) {
     return { ok: false, error: "계정 연결이 끊겼어요. 계정 연동에서 다시 연결해 주세요." };
   }
   try {
-    const token = decryptToken(account.access_token_encrypted);
-    const { items } = await listInstagramMedia(token, { limit: 30 });
+    let items: Array<Omit<RecentPost, "automationId" | "productId">>;
+    if (account.platform === "YOUTUBE") {
+      // 유튜브 토큰은 1시간짜리 — 엔진과 같은 방식으로 갱신해서 쓴다
+      const auth2 = await loadAccount(service, account.id);
+      const videos = await listRecentVideos(auth2.token, 30);
+      items = videos.map((v) => ({
+        id: v.id,
+        caption: v.title,
+        permalink: `https://www.youtube.com/watch?v=${v.id}`,
+        previewUrl: v.thumbnailUrl,
+        timestamp: v.publishedAt,
+        commentsCount: null,
+        mediaType: "VIDEO",
+      }));
+    } else {
+      const token = decryptToken(account.access_token_encrypted);
+      items = (await listInstagramMedia(token, { limit: 30 })).items;
+    }
     const ids = items.map((m) => m.id);
     const [{ data: autos }, { data: jobs }] = await Promise.all([
       service.from("post_automations").select("id, platform_post_id").eq("social_account_id", account.id).is("deleted_at", null).in("platform_post_id", ids),
@@ -219,7 +243,7 @@ export async function saveAutomation(input: SaveAutomationInput): Promise<Action
   const account = await loadOwnAccount(service, auth, v.socialAccountId);
   if (!account) return { ok: false, error: "계정을 찾을 수 없어요." };
   const platform = account.platform as AutomationPlatform;
-  if (platform !== "INSTAGRAM") return { ok: false, error: "지금은 인스타그램 계정만 켤 수 있어요." };
+  if (platform !== "INSTAGRAM" && platform !== "YOUTUBE") return { ok: false, error: "인스타그램 · 유튜브 계정만 켤 수 있어요." };
   if (!v.platformPostId && !v.publishJobId) return { ok: false, error: "게시물을 골라 주세요." };
 
   const config: AutomationConfig = normalizeForPlatform(v.config, platform);
@@ -300,8 +324,8 @@ export async function saveAutomation(input: SaveAutomationInput): Promise<Action
   let firstComment: string | null = null;
   if (row.first_comment_status === "PENDING") firstComment = await postFirstComment(service, row.id);
 
-  // 계정 웹훅 구독(계정마다 한 번이면 되지만, 이미 돼 있어도 성공한다) — 응답 뒤에
-  if (account.access_token_encrypted) {
+  // 계정 웹훅 구독(계정마다 한 번이면 되지만, 이미 돼 있어도 성공한다) — 응답 뒤에. 유튜브는 웹훅이 없다.
+  if (platform === "INSTAGRAM" && account.access_token_encrypted) {
     const enc = account.access_token_encrypted;
     after(async () => {
       try {

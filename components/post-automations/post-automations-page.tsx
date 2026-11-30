@@ -75,7 +75,8 @@ export function PostAutomationsPage({
   const firstFailed = live.filter((a) => a.firstStatus === "FAILED");
 
   const drawerItem = drawer ? (automations.find((a) => a.id === drawer.id) ?? null) : null;
-  const canAdd = canManage && !!account?.isActive;
+  const canAdd = canManage && !!account?.isActive && !account?.needsCommentScope;
+  const isYouTube = account?.platform === "YOUTUBE";
 
   function openEdit(a: AutomationView) {
     setDrawer(null);
@@ -159,8 +160,8 @@ export function PostAutomationsPage({
         <div className="rounded-lg border bg-card">
           <EmptyState
             icon={<Unplug className="size-[18px]" />}
-            title="연결된 인스타그램 계정이 없어요"
-            body="계정 연동에서 인스타그램 비즈니스 · 크리에이터 계정을 연결하면 게시물에 켤 수 있어요."
+            title="연결된 인스타그램 · 유튜브 계정이 없어요"
+            body="계정 연동에서 인스타그램 비즈니스 · 크리에이터 계정이나 유튜브 채널을 연결하면 게시물에 켤 수 있어요."
             action={
               <Link href="/accounts" className="text-sm font-semibold text-primary hover:underline">
                 계정 연동으로 가기
@@ -171,15 +172,30 @@ export function PostAutomationsPage({
       ) : (
         <>
           <AccountTabs
-            label="인스타그램 계정"
+            label="계정"
             active={selectedAccountId ?? ""}
             tabs={accounts.map((a) => ({
               key: a.id,
-              label: `@${(a.name ?? "이름 없음").replace(/^@/, "")}`,
+              label: a.platform === "YOUTUBE" ? `유튜브 · ${a.name ?? "이름 없음"}` : `@${(a.name ?? "이름 없음").replace(/^@/, "")}`,
               count: a.liveCount,
               href: `/post-automations?account=${a.id}`,
             }))}
           />
+
+          {account && account.isActive && account.needsCommentScope && (
+            <Note tone="warn" icon={<Unplug className="size-[18px]" />}>
+              <b className="text-foreground">유튜브 댓글 권한이 없어요.</b> 계정 연동에서 이 채널을 다시 연결하면 첫 댓글 · 답글을 켤 수 있어요. 발행은 지금처럼 돼요.{" "}
+              <Link href="/accounts" className="font-semibold text-primary hover:underline">
+                계정 연동
+              </Link>
+            </Note>
+          )}
+
+          {isYouTube && (
+            <p className="text-xs text-muted-foreground">
+              유튜브는 DM이 없어 첫 댓글 · 답글만 보내요. 새 댓글은 5분마다 확인해서, 답글까지 몇 분 걸릴 수 있어요. 첫 댓글 고정은 유튜브에서 직접 해 주세요.
+            </p>
+          )}
 
           {account && !account.isActive && (
             <Note tone="risk" icon={<Unplug className="size-[18px]" />}>
@@ -192,7 +208,7 @@ export function PostAutomationsPage({
 
           <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
             <Kpi icon={<Play className="size-3.5" />} label="진행 중 게시물" value={activeCount} foot={`꺼짐 · 멈춤 · 발행 기다림 ${live.length - activeCount}개`} />
-            <Kpi icon={<Send className="size-3.5" />} label="DM 보냄" value={sum("dmSent")} foot="진행 중 탭 게시물 누적" />
+            <Kpi icon={<Send className="size-3.5" />} label="DM 보냄" value={sum("dmSent")} foot={isYouTube ? "유튜브는 DM이 없어요" : "진행 중 탭 게시물 누적"} />
             <Kpi icon={<CornerDownRight className="size-3.5" />} label="답글 등록" value={sum("replySent")} foot="진행 중 탭 게시물 누적" />
             <Kpi
               icon={<CircleHelp className="size-3.5" />}
@@ -318,6 +334,7 @@ export function PostAutomationsPage({
           key={drawerItem.id}
           automation={drawerItem}
           accountName={account.name}
+          platform={account.platform}
           product={drawerItem.productId ? (products[drawerItem.productId] ?? null) : null}
           initialFilter={drawer?.filter ?? "all"}
           canManage={canManage}
@@ -333,7 +350,14 @@ export function PostAutomationsPage({
       )}
 
       {account && (
-        <PostPicker open={pickerOpen} accountId={account.id} accountName={account.name} onClose={() => setPickerOpen(false)} onPick={pickPost} />
+        <PostPicker
+          open={pickerOpen}
+          accountId={account.id}
+          accountName={account.name}
+          platform={account.platform}
+          onClose={() => setPickerOpen(false)}
+          onPick={pickPost}
+        />
       )}
 
       {account && settings && (
@@ -342,6 +366,7 @@ export function PostAutomationsPage({
           target={settings}
           accountId={account.id}
           accountName={account.name}
+          platform={account.platform}
           templates={templates}
           onClose={() => setSettings(null)}
           onSaved={() => {

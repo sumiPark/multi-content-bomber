@@ -56,6 +56,7 @@ const FILTERS: Record<EventFilter, (e: EventView) => boolean> = { all: () => tru
 export function AutomationDrawer({
   automation: a,
   accountName,
+  platform,
   product,
   initialFilter,
   canManage,
@@ -67,6 +68,7 @@ export function AutomationDrawer({
 }: {
   automation: AutomationView;
   accountName: string | null;
+  platform: "INSTAGRAM" | "YOUTUBE";
   product: ProductView | null;
   initialFilter: EventFilter;
   canManage: boolean;
@@ -169,9 +171,9 @@ export function AutomationDrawer({
           <Thumb src={product?.image} />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <PlatformIcon platform="INSTAGRAM" size={16} />
+              <PlatformIcon platform={platform} size={16} />
               <span className="truncate">
-                @{(accountName ?? "").replace(/^@/, "")}
+                {platform === "YOUTUBE" ? accountName : `@${(accountName ?? "").replace(/^@/, "")}`}
                 {a.postedAt && (
                   <>
                     {" "}

@@ -55,7 +55,10 @@ export interface TemplateView {
 export interface AccountView {
   id: string;
   name: string | null;
+  platform: "INSTAGRAM" | "YOUTUBE";
   isActive: boolean;
+  /** 유튜브 — 댓글 권한(force-ssl) 없이 연결돼 다시 연결해야 하는지 */
+  needsCommentScope: boolean;
   /** 진행 중 탭(ACTIVE · PAUSED · WAITING) 설정 수 */
   liveCount: number;
 }

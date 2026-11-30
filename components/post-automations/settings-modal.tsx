@@ -44,6 +44,7 @@ import {
   defaultConfig,
   effectiveReplyWhen,
   isTriggerRelevant,
+  normalizeForPlatform,
   renderText,
   utf8Bytes,
   validateConfig,
@@ -98,6 +99,7 @@ export function SettingsModal({
   target,
   accountId,
   accountName,
+  platform = "INSTAGRAM",
   templates,
   onClose,
   onSaved,
@@ -105,6 +107,8 @@ export function SettingsModal({
   target: SettingsTarget;
   accountId: string;
   accountName: string | null;
+  /** 유튜브는 DM이 없어 첫 댓글 · 답글만 (DM 칸을 숨긴다) */
+  platform?: "INSTAGRAM" | "YOUTUBE";
   templates: TemplateView[];
   onClose: () => void;
   onSaved: () => void;
@@ -115,12 +119,16 @@ export function SettingsModal({
   const wizard = target.mode === "wizard";
   const waiting = wizard || automation?.status === "WAITING";
 
+  const yt = platform === "YOUTUBE";
   const [cfg, setCfg] = useState<AutomationConfig>(() =>
-    target.mode === "edit"
-      ? structuredClone(target.automation.config)
-      : target.mode === "wizard" && target.config
-        ? structuredClone(target.config)
-        : defaultConfig("INSTAGRAM", { hasProduct: !!target.product }),
+    normalizeForPlatform(
+      target.mode === "edit"
+        ? structuredClone(target.automation.config)
+        : target.mode === "wizard" && target.config
+          ? structuredClone(target.config)
+          : defaultConfig(platform, { hasProduct: !!target.product }),
+      platform,
+    ),
   );
   const [product, setProduct] = useState<ProductView | null>(target.product);
   const [open, setOpen] = useState<Set<SectionKey>>(() => new Set(cfg.preset === "custom" ? ["first"] : []));
@@ -252,7 +260,7 @@ export function SettingsModal({
   }
 
   function applyTemplate(t: TemplateView) {
-    setCfg(structuredClone(t.config));
+    setCfg(normalizeForPlatform(structuredClone(t.config), platform));
     setErrors({});
     setFormError(null);
     setNotice(`'${t.name}' 템플릿을 불러왔어요. 필요하면 고쳐 주세요.`);
@@ -272,7 +280,7 @@ export function SettingsModal({
   }
 
   function save() {
-    const E = validateConfig(c, { platform: "INSTAGRAM", product: product ? { name: product.name, url: product.url, soldOut: product.soldOut } : null });
+    const E = validateConfig(c, { platform, product: product ? { name: product.name, url: product.url, soldOut: product.soldOut } : null });
     if (Object.keys(E).length) {
       showErrors(E);
       return;
@@ -437,10 +445,11 @@ export function SettingsModal({
   return (
     <DialogShell open onClose={onClose} label="댓글 · DM 자동화 설정" widthClass="w-[min(1100px,calc(100vw-24px))]">
       <DialogHeader
-        icon={<PlatformIcon platform="INSTAGRAM" size={20} />}
+        icon={<PlatformIcon platform={platform} size={20} />}
         title={
           <>
-            댓글 · DM 자동화 <span className="text-xs font-medium text-muted-foreground">· @{(accountName ?? "").replace(/^@/, "")}</span>
+            {yt ? "댓글 자동화" : "댓글 · DM 자동화"}{" "}
+            <span className="text-xs font-medium text-muted-foreground">· {yt ? accountName : `@${(accountName ?? "").replace(/^@/, "")}`}</span>
           </>
         }
         sub={sub}
@@ -458,10 +467,10 @@ export function SettingsModal({
                   key={p.key}
                   on={c.preset === p.key}
                   Icon={p.Icon}
-                  title={p.title}
-                  desc={p.desc}
+                  title={yt && p.key === "link" ? "키워드 답글" : p.title}
+                  desc={yt && p.key === "link" ? "첫 댓글 · 키워드 댓글에 답글" : p.desc}
                   onClick={() => {
-                    setCfg((prev) => applyPreset(prev, p.key, "INSTAGRAM"));
+                    setCfg((prev) => applyPreset(prev, p.key, platform));
                     setErrors({});
                     if (p.key === "custom") setOpen((prev) => new Set(prev).add("first"));
                   }}
@@ -512,7 +521,7 @@ export function SettingsModal({
                 </Button>
               </div>
             )}
-            <Hint>{"{키워드}"}는 2번 반응할 댓글의 첫 키워드로 바뀌어요. 키워드를 고치면 문구도 같이 바뀌어요. 댓글 고정은 인스타에서 직접 해 주세요.</Hint>
+            <Hint>{"{키워드}"}는 2번 반응할 댓글의 첫 키워드로 바뀌어요. 키워드를 고치면 문구도 같이 바뀌어요. 댓글 고정은 {yt ? "유튜브" : "인스타"}에서 직접 해 주세요.</Hint>
           </Section>
 
           {/* 2. 반응할 댓글 */}
@@ -599,7 +608,8 @@ export function SettingsModal({
             )}
           </Section>
 
-          {/* 3. DM 보내기 */}
+          {/* 3. DM 보내기 — 유튜브는 DM이 없다 */}
+          {!yt && (
           <Section
             no={3}
             title="DM 보내기"
@@ -680,10 +690,11 @@ export function SettingsModal({
             )}
             {product?.soldOut && <Hint className="-mt-2">상품이 품절인 동안 위 DM 대신 이 문구를 보내요. 비워 두면 자동화를 멈추고 알려요.</Hint>}
           </Section>
+          )}
 
           {/* 4. 댓글에 답글 */}
           <Section
-            no={4}
+            no={yt ? 3 : 4}
             title="댓글에 답글"
             summary={summary("reply")}
             on={c.reply.on}
@@ -737,7 +748,7 @@ export function SettingsModal({
           </Section>
 
           {/* 5. 기간 */}
-          <Section no={5} title="기간" summary={summary("period")} open={open.has("period")} onToggleOpen={() => toggleOpen("period")} error={errors.period}>
+          <Section no={yt ? 4 : 5} title="기간" summary={summary("period")} open={open.has("period")} onToggleOpen={() => toggleOpen("period")} error={errors.period}>
             <div className="flex flex-col gap-1.5">
               <FieldLabel>켜 둘 기간</FieldLabel>
               <div className="flex flex-wrap items-center gap-2">
@@ -787,7 +798,9 @@ export function SettingsModal({
                 </label>
                 <Hint>
                   {c.period.backfill
-                    ? "7일 안에 달린 댓글 중 조건에 맞는 댓글에 먼저 보내요. 7일이 지난 댓글에는 DM을 보낼 수 없어요."
+                    ? yt
+                      ? "7일 안에 달린 댓글 중 조건에 맞는 댓글에 먼저 답글을 달아요."
+                      : "7일 안에 달린 댓글 중 조건에 맞는 댓글에 먼저 보내요. 7일이 지난 댓글에는 DM을 보낼 수 없어요."
                     : "기본은 켠 뒤에 달린 새 댓글부터 처리해요."}
                 </Hint>
               </div>
@@ -805,6 +818,7 @@ export function SettingsModal({
             onTab={setPv}
             replyIdx={replyIdx}
             onNextReply={() => setReplyIdx((n) => n + 1)}
+            noDm={yt}
           />
         </div>
       </div>

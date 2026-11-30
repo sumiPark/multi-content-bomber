@@ -12,30 +12,33 @@ export function PostPicker({
   open,
   accountId,
   accountName,
+  platform,
   onClose,
   onPick,
 }: {
   open: boolean;
   accountId: string;
   accountName: string | null;
+  platform: "INSTAGRAM" | "YOUTUBE";
   onClose: () => void;
   onPick: (post: RecentPost) => Promise<void> | void;
 }) {
+  const yt = platform === "YOUTUBE";
   return (
     <DialogShell open={open} onClose={onClose} label="게시물 고르기" widthClass="w-[min(760px,calc(100vw-24px))]">
       <DialogHeader
-        icon={<PlatformIcon platform="INSTAGRAM" size={20} />}
+        icon={<PlatformIcon platform={platform} size={20} />}
         title="어떤 게시물에 켤까요?"
-        sub={`@${(accountName ?? "").replace(/^@/, "")} · 최근 게시물 30개`}
+        sub={yt ? `${accountName ?? ""} · 최근 영상 30개` : `@${(accountName ?? "").replace(/^@/, "")} · 최근 게시물 30개`}
         onClose={onClose}
       />
       {/* 열 때마다 새로 마운트돼 최신 목록을 다시 조회한다 */}
-      <PickerBody key={accountId} accountId={accountId} onPick={onPick} />
+      <PickerBody key={accountId} accountId={accountId} source={yt ? "유튜브에서 최근 영상을" : "인스타그램에서 최근 게시물을"} onPick={onPick} />
     </DialogShell>
   );
 }
 
-function PickerBody({ accountId, onPick }: { accountId: string; onPick: (post: RecentPost) => Promise<void> | void }) {
+function PickerBody({ accountId, source, onPick }: { accountId: string; source: string; onPick: (post: RecentPost) => Promise<void> | void }) {
   const [posts, setPosts] = useState<RecentPost[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picking, setPicking] = useState<string | null>(null);
@@ -68,7 +71,7 @@ function PickerBody({ accountId, onPick }: { accountId: string; onPick: (post: R
       ) : posts === null ? (
         <p className="flex items-center gap-1.5 py-8 text-sm text-muted-foreground">
           <LoaderCircle className="size-4 animate-spin" />
-          인스타그램에서 최근 게시물을 조회하고 있어요
+          {source} 조회하고 있어요
         </p>
       ) : posts.length === 0 ? (
         <p className="py-8 text-center text-sm text-muted-foreground">조회된 게시물이 없어요.</p>

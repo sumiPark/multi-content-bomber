@@ -8,7 +8,7 @@ import { decryptToken } from "@/lib/crypto";
 import { subscribeAccountWebhooks } from "@/lib/platforms/instagram-messages";
 import type { createServiceClient } from "@/lib/supabase/service";
 import type { Json } from "@/types/database";
-import { configSchema, validateConfig, type AutomationConfig } from "./config";
+import { configSchema, normalizeForPlatform, validateConfig, type AutomationConfig, type AutomationPlatform } from "./config";
 import { loadProduct, syncButtonLinks, type ProductInfo } from "./server";
 
 type Service = ReturnType<typeof createServiceClient>;
@@ -20,6 +20,7 @@ export const wizardAutomationSchema = z.object({
 export type WizardAutomationInput = z.infer<typeof wizardAutomationSchema>;
 
 export interface CheckedWizardAutomation {
+  platform: AutomationPlatform;
   config: AutomationConfig;
   product: ProductInfo | null;
 }
@@ -34,14 +35,22 @@ export async function checkWizardAutomations(
     const account = accounts.find((a) => a.id === accountId);
     // 1단계에서 뺀 계정의 설정은 쓰지 않는다
     if (!account) continue;
-    const name = account.display_name ? `@${account.display_name.replace(/^@/, "")}` : "계정";
-    if (account.platform !== "INSTAGRAM") return { ok: false, error: `${name}: 댓글 · DM 자동화는 지금 인스타그램 계정만 켤 수 있어요.` };
+    const name = account.display_name
+      ? account.platform === "YOUTUBE"
+        ? account.display_name
+        : `@${account.display_name.replace(/^@/, "")}`
+      : "계정";
+    if (account.platform !== "INSTAGRAM" && account.platform !== "YOUTUBE") {
+      return { ok: false, error: `${name}: 댓글 · DM 자동화는 인스타그램 · 유튜브 계정만 켤 수 있어요.` };
+    }
+    const platform = account.platform as AutomationPlatform;
+    const config = normalizeForPlatform(item.config, platform);
     const product = await loadProduct(service, item.productId);
     if (item.productId && !product) return { ok: false, error: `${name}: 자동화에 연결한 상품을 찾을 수 없어요. 설정에서 다시 골라 주세요.` };
-    const errors = validateConfig(item.config, { platform: "INSTAGRAM", product });
+    const errors = validateConfig(config, { platform, product });
     const first = Object.values(errors)[0];
     if (first) return { ok: false, error: `${name} 댓글 · DM 자동화: ${first}` };
-    checked.set(accountId, { config: item.config, product });
+    checked.set(accountId, { platform, config, product });
   }
   return { ok: true, checked };
 }
@@ -67,7 +76,7 @@ export async function createWaitingAutomations(
       .insert({
         organization_id: args.organizationId,
         social_account_id: job.social_account_id,
-        platform: "INSTAGRAM",
+        platform: item.platform,
         platform_post_id: null,
         publish_job_id: job.id,
         content_id: args.contentId,
@@ -93,7 +102,8 @@ export async function createWaitingAutomations(
       continue;
     }
     created++;
-    subscribe.push(job.social_account_id);
+    // 웹훅은 인스타만 — 유튜브는 1분 점검이 댓글을 읽는다
+    if (item.platform === "INSTAGRAM") subscribe.push(job.social_account_id);
   }
 
   // 계정 웹훅 구독 — 이미 돼 있어도 성공한다. 실패해도 자동화는 1분 점검으로 댓글을 확인한다.

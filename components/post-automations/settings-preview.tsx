@@ -20,6 +20,7 @@ export function SettingsPreview({
   onTab,
   replyIdx,
   onNextReply,
+  noDm = false,
 }: {
   c: AutomationConfig;
   product: ProductView | null;
@@ -29,6 +30,8 @@ export function SettingsPreview({
   onTab: (t: "comment" | "dm") => void;
   replyIdx: number;
   onNextReply: () => void;
+  /** 유튜브 — DM 미리보기 없이 댓글만 */
+  noDm?: boolean;
 }) {
   const ctx = {
     productName: product?.name ?? null,
@@ -67,6 +70,7 @@ export function SettingsPreview({
 
   return (
     <div className="flex w-[280px] max-w-full flex-col items-center gap-3">
+      {!noDm && (
       <Segmented
         ariaLabel="미리보기"
         value={tab}
@@ -77,8 +81,9 @@ export function SettingsPreview({
           { value: "dm", label: (<><Send />DM</>) },
         ]}
       />
+      )}
 
-      {tab === "comment" ? (
+      {tab === "comment" || noDm ? (
         <>
           <Phone>
             <div className="flex items-center gap-2 border-b px-3 py-2.5">

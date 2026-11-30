@@ -6,7 +6,7 @@
 //   processEvent           보내기 직전 다시 확인(켜짐 · 기간 · 7일 · 품절 · 상한) → DM → 성공하면 답글
 // DM 결과를 모르면(네트워크 · 인스타 서버 오류) UNKNOWN으로 두고 다시 보내지 않는다 — 사람이 확인.
 import { randomBytes } from "node:crypto";
-import { decryptToken } from "@/lib/crypto";
+import { decryptToken, encryptToken } from "@/lib/crypto";
 import {
   InstagramApiError,
   getInstagramMe,
@@ -22,6 +22,13 @@ import {
   type OutgoingMessage,
   type SendOutcome,
 } from "@/lib/platforms/instagram-messages";
+import {
+  YouTubeApiError,
+  listVideoComments,
+  postVideoComment,
+  replyToVideoComment,
+} from "@/lib/platforms/youtube-comments";
+import { youtube } from "@/lib/platforms/youtube";
 import type { createServiceClient } from "@/lib/supabase/service";
 import type { Database, Json } from "@/types/database";
 import {
@@ -43,6 +50,8 @@ export type EventRow = Database["public"]["Tables"]["post_automation_events"]["R
 // 계정별 발송 상한 기본값 — 처음엔 낮게, 시범 운영 결과로 올린다(사용자 결정, 2026-11-27).
 // 시리즈 댓글 답글과 합쳐서 센다(DM · 답글 각각 한 건).
 export const DEFAULT_LIMITS = { hourly: 40, daily: 200 };
+// 유튜브는 답글 · 첫 댓글 하나가 50 units — 일일 할당량(10,000, 업로드 1회 1,600)을 프로젝트 전체가 같이 쓰므로 낮게.
+export const YOUTUBE_DEFAULT_LIMITS = { hourly: 10, daily: 40 };
 // 두 단계: 빠른 답장 payload 앞머리. 뒤에 기록 id가 붙는다.
 export const QUICK_PAYLOAD_PREFIX = "MCBPA:";
 const MAX_ATTEMPTS = 3;
@@ -80,44 +89,68 @@ export interface AccountAuth {
   ownIds: Set<string>;
 }
 
-const accountCache = new Map<string, Promise<AccountAuth>>();
+// 인스타 토큰은 60일짜리라 그대로 두고, 유튜브 토큰(1시간)은 만료 5분 전까지만 쓴다.
+const accountCache = new Map<string, { p: Promise<AccountAuth>; until: number }>();
+const TOKEN_BUFFER_MS = 5 * 60_000;
 
 export function loadAccount(service: Service, socialAccountId: string): Promise<AccountAuth> {
-  let p = accountCache.get(socialAccountId);
-  if (!p) {
-    p = (async () => {
-      const { data: a } = await service
-        .from("social_accounts")
-        .select("id, organization_id, platform, platform_account_id, display_name, is_active, disconnected_at, access_token_encrypted")
-        .eq("id", socialAccountId)
-        .maybeSingle();
-      if (!a) throw new PostAutomationError("계정을 찾을 수 없어요.");
-      if (a.disconnected_at) throw new PostAutomationError("연결이 해제된 계정이에요. 계정 연동에서 다시 연결해 주세요.");
-      if (!a.is_active || !a.access_token_encrypted) throw new PostAutomationError("계정 토큰이 만료됐어요. 계정 연동에서 다시 연결해 주세요.");
-      if (a.platform !== "INSTAGRAM") throw new PostAutomationError("지금은 인스타그램 계정만 보낼 수 있어요.");
-      const token = decryptToken(a.access_token_encrypted);
-      const ownIds = new Set<string>([a.platform_account_id]);
-      try {
-        const me = await getInstagramMe(token);
-        ownIds.add(me.id);
-        if (me.userId) ownIds.add(me.userId);
-      } catch {
-        // /me 실패해도 platform_account_id · 이름으로 가린다
+  const hit = accountCache.get(socialAccountId);
+  if (hit && hit.until > Date.now()) return hit.p;
+  const entry = { p: null as unknown as Promise<AccountAuth>, until: Number.MAX_SAFE_INTEGER };
+  entry.p = (async () => {
+    const { data: a } = await service
+      .from("social_accounts")
+      .select("id, organization_id, platform, platform_account_id, display_name, is_active, disconnected_at, access_token_encrypted, refresh_token_encrypted, token_expires_at")
+      .eq("id", socialAccountId)
+      .maybeSingle();
+    if (!a) throw new PostAutomationError("계정을 찾을 수 없어요.");
+    if (a.disconnected_at) throw new PostAutomationError("연결이 해제된 계정이에요. 계정 연동에서 다시 연결해 주세요.");
+    if (!a.is_active || !a.access_token_encrypted) throw new PostAutomationError("계정 토큰이 만료됐어요. 계정 연동에서 다시 연결해 주세요.");
+    const base = {
+      id: a.id,
+      organizationId: a.organization_id,
+      platformAccountId: a.platform_account_id,
+      username: a.display_name?.replace(/^@/, "") ?? null,
+    };
+
+    if (a.platform === "YOUTUBE") {
+      let token = decryptToken(a.access_token_encrypted);
+      let expiresAt = a.token_expires_at ? new Date(a.token_expires_at).getTime() : null;
+      if (expiresAt !== null && expiresAt - Date.now() < TOKEN_BUFFER_MS) {
+        if (!a.refresh_token_encrypted) throw new PostAutomationError("유튜브 토큰이 만료됐어요. 계정 연동에서 다시 연결해 주세요.");
+        // 발행 워커(ensureFreshToken)와 같은 방식 — 새 토큰을 암호화해 저장한다
+        const r = await youtube.refreshToken(decryptToken(a.refresh_token_encrypted));
+        token = r.accessToken;
+        expiresAt = r.expiresAt ? r.expiresAt.getTime() : null;
+        await service
+          .from("social_accounts")
+          .update({
+            access_token_encrypted: encryptToken(r.accessToken),
+            ...(r.refreshToken ? { refresh_token_encrypted: encryptToken(r.refreshToken) } : {}),
+            token_expires_at: r.expiresAt ? r.expiresAt.toISOString() : null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", a.id);
       }
-      return {
-        id: a.id,
-        organizationId: a.organization_id,
-        platform: "INSTAGRAM",
-        platformAccountId: a.platform_account_id,
-        username: a.display_name?.replace(/^@/, "") ?? null,
-        token,
-        ownIds,
-      } satisfies AccountAuth;
-    })();
-    p.catch(() => accountCache.delete(socialAccountId));
-    accountCache.set(socialAccountId, p);
-  }
-  return p;
+      entry.until = expiresAt !== null ? expiresAt - TOKEN_BUFFER_MS : Date.now() + 30 * 60_000;
+      return { ...base, platform: "YOUTUBE", token, ownIds: new Set<string>([a.platform_account_id]) } satisfies AccountAuth;
+    }
+
+    if (a.platform !== "INSTAGRAM") throw new PostAutomationError("인스타그램 · 유튜브 계정만 보낼 수 있어요.");
+    const token = decryptToken(a.access_token_encrypted);
+    const ownIds = new Set<string>([a.platform_account_id]);
+    try {
+      const me = await getInstagramMe(token);
+      ownIds.add(me.id);
+      if (me.userId) ownIds.add(me.userId);
+    } catch {
+      // /me 실패해도 platform_account_id · 이름으로 가린다
+    }
+    return { ...base, platform: "INSTAGRAM", token, ownIds } satisfies AccountAuth;
+  })();
+  entry.p.catch(() => accountCache.delete(socialAccountId));
+  accountCache.set(socialAccountId, entry);
+  return entry.p;
 }
 
 export interface ProductInfo {
@@ -189,13 +222,14 @@ async function buttonUrls(service: Service, automationId: string): Promise<Map<n
 // ─────────────────────────────────────────────────────────────────────────────
 // 발송 상한 — 최근 1시간 · 24시간에 이 계정이 보낸 DM · 답글(시리즈 답글 포함)
 
-export async function loadLimits(service: Service, socialAccountId: string) {
+export async function loadLimits(service: Service, socialAccountId: string, platform: AutomationPlatform = "INSTAGRAM") {
   const { data } = await service
     .from("comment_dm_settings")
     .select("hourly_limit, daily_limit")
     .eq("social_account_id", socialAccountId)
     .maybeSingle();
-  return { hourly: data?.hourly_limit ?? DEFAULT_LIMITS.hourly, daily: data?.daily_limit ?? DEFAULT_LIMITS.daily };
+  const d = platform === "YOUTUBE" ? YOUTUBE_DEFAULT_LIMITS : DEFAULT_LIMITS;
+  return { hourly: data?.hourly_limit ?? d.hourly, daily: data?.daily_limit ?? d.daily };
 }
 
 async function countSent(service: Service, socialAccountId: string, sinceIso: string): Promise<number> {
@@ -218,8 +252,12 @@ async function countSent(service: Service, socialAccountId: string, sinceIso: st
 }
 
 /** 지금 보내도 되는지. 넘었으면 다시 시도할 시각을 돌려준다. */
-export async function checkSendBudget(service: Service, socialAccountId: string): Promise<{ ok: true } | { ok: false; retryAt: string }> {
-  const limits = await loadLimits(service, socialAccountId);
+export async function checkSendBudget(
+  service: Service,
+  socialAccountId: string,
+  platform: AutomationPlatform = "INSTAGRAM",
+): Promise<{ ok: true } | { ok: false; retryAt: string }> {
+  const limits = await loadLimits(service, socialAccountId, platform);
   const hourAgo = new Date(Date.now() - 60 * 60_000).toISOString();
   const dayAgo = new Date(Date.now() - DAY_MS).toISOString();
   const [hour, day] = await Promise.all([countSent(service, socialAccountId, hourAgo), countSent(service, socialAccountId, dayAgo)]);
@@ -411,7 +449,7 @@ export async function processEvent(service: Service, eventId: string, opts: { fo
     return `계정 오류: ${errMsg(e)}`;
   }
 
-  const budget = await checkSendBudget(service, automation.social_account_id);
+  const budget = await checkSendBudget(service, automation.social_account_id, automation.platform as AutomationPlatform);
   if (!budget.ok) {
     await releaseWithRetry(service, ev, {}, budget.retryAt);
     return "상한 초과 — 미룸";
@@ -507,17 +545,25 @@ export async function processEvent(service: Service, eventId: string, opts: { fo
       } else {
         const rendered = renderText(cfg, text, { productName: product?.name ?? null, username: ev.commenter_username });
         try {
-          const res = await replyToComment(ev.comment_id, rendered, account.token);
+          const res =
+            account.platform === "YOUTUBE"
+              ? await replyToVideoComment(account.token, ev.comment_id, rendered)
+              : await replyToComment(ev.comment_id, rendered, account.token);
           await service.from("post_automation_events").update({
             reply_status: "SENT", reply_id: res.id, reply_text: rendered, reply_sent_at: nowIso(), reply_error: null, locked_at: null,
           }).eq("id", ev.id);
         } catch (e) {
-          const api = e instanceof InstagramApiError ? e : null;
+          const api = e instanceof InstagramApiError || e instanceof YouTubeApiError ? e : null;
           const retry = api && (api.kind === "RATE_LIMIT" || api.kind === "BLOCKED") && (fresh.attempts ?? 0) < MAX_ATTEMPTS;
+          // 유튜브 할당량 초과는 자정(태평양 시간)에 풀린다 — 1시간 뒤 다시
+          const retryMs = api instanceof YouTubeApiError ? 60 * 60_000 : 15 * 60_000;
+          if (api && (api.kind === "TOKEN" || api.kind === "PERMISSION")) {
+            await service.from("post_automations").update({ status: "PAUSED", paused_reason: "ACCOUNT" }).eq("id", automation.id);
+          }
           await service.from("post_automation_events").update({
             reply_status: retry ? "PENDING" : api?.kind === "NOT_FOUND" ? "SKIPPED" : "FAILED",
-            reply_error: api?.kind === "NOT_FOUND" ? "댓글이 지워져 답글을 달지 못했어요." : errMsg(e),
-            next_attempt_at: retry ? new Date(Date.now() + 15 * 60_000).toISOString() : null,
+            reply_error: api?.kind === "NOT_FOUND" ? "댓글이 지워져 답글을 달지 못했어요." : replyErrorText(e),
+            next_attempt_at: retry ? new Date(Date.now() + retryMs).toISOString() : null,
             locked_at: null,
           }).eq("id", ev.id);
         }
@@ -527,6 +573,16 @@ export async function processEvent(service: Service, eventId: string, opts: { fo
     await service.from("post_automation_events").update({ locked_at: null }).eq("id", ev.id);
   }
   return dmJustSent ? "보냄" : "답글 처리";
+}
+
+function replyErrorText(e: unknown): string {
+  if (e instanceof YouTubeApiError) {
+    if (e.kind === "PERMISSION") return "유튜브 댓글 권한이 없어요. 계정 연동에서 유튜브 채널을 다시 연결해 주세요.";
+    if (e.kind === "TOKEN") return "유튜브 연결이 끊겼어요. 계정 연동에서 다시 연결해 주세요.";
+    if (e.kind === "DISABLED") return "이 영상은 댓글이 꺼져 있어요.";
+    if (e.kind === "RATE_LIMIT") return "유튜브 일일 할당량을 넘었어요.";
+  }
+  return errMsg(e);
 }
 
 function dmErrorText(e: InstagramApiError): string {
@@ -588,12 +644,16 @@ export async function postFirstComment(service: Service, automationId: string): 
     const account = await loadAccount(service, a.social_account_id);
     const product = await loadProduct(service, a.product_id);
     const text = renderText(cfg, cfg.first.text, { productName: product?.name ?? null });
-    const res = await postMediaComment(a.platform_post_id!, text, account.token);
+    const res =
+      account.platform === "YOUTUBE"
+        ? await postVideoComment(account.token, a.platform_post_id!, text)
+        : await postMediaComment(a.platform_post_id!, text, account.token);
     await service.from("post_automations").update({ first_comment_id: res.id, first_comment_error: null }).eq("id", a.id);
     return "첫 댓글 등록";
   } catch (e) {
-    await service.from("post_automations").update({ first_comment_status: "FAILED", first_comment_error: errMsg(e) }).eq("id", a.id);
-    return `첫 댓글 실패: ${errMsg(e)}`;
+    const msg = replyErrorText(e);
+    await service.from("post_automations").update({ first_comment_status: "FAILED", first_comment_error: msg }).eq("id", a.id);
+    return `첫 댓글 실패: ${msg}`;
   }
 }
 
@@ -604,11 +664,40 @@ export async function pollAutomation(service: Service, automation: AutomationRow
   const cfg = parseConfig(automation.config);
   const needBackfill = cfg.period.backfill && !automation.backfill_done_at;
   const newEvents: string[] = [];
-  if (!automation.platform_post_id || automation.platform !== "INSTAGRAM") {
+  if (!automation.platform_post_id || (automation.platform !== "INSTAGRAM" && automation.platform !== "YOUTUBE")) {
     await service.from("post_automations").update({ last_polled_at: nowIso() }).eq("id", automation.id);
     return { newEvents };
   }
   const account = await loadAccount(service, automation.social_account_id);
+
+  // 유튜브 — 웹훅이 없어 여기가 유일한 입구. 최근 순으로 읽다가 켠 시각(또는 7일) 전 댓글이 나오면 멈춘다(1쪽 1 unit).
+  if (automation.platform === "YOUTUBE") {
+    const since = needBackfill
+      ? Date.now() - PRIVATE_REPLY_WINDOW_DAYS * DAY_MS
+      : automation.starts_at ? new Date(automation.starts_at).getTime() : 0;
+    let comments;
+    try {
+      comments = await listVideoComments(account.token, automation.platform_post_id, { sinceMs: since, maxPages: needBackfill ? 5 : 2 });
+    } catch (e) {
+      if (e instanceof YouTubeApiError && (e.kind === "TOKEN" || e.kind === "PERMISSION")) {
+        await service.from("post_automations").update({ status: "PAUSED", paused_reason: "ACCOUNT" }).eq("id", automation.id);
+      }
+      throw new Error(replyErrorText(e));
+    }
+    for (const c of comments) {
+      const id = await handleIncomingComment(service, automation, {
+        id: c.id, text: c.text, fromId: c.authorChannelId, username: c.authorName, timestamp: c.publishedAt, parentId: null,
+      }, needBackfill ? "BACKFILL" : "POLL");
+      if (id) newEvents.push(id);
+    }
+    await service.from("post_automations").update({
+      last_polled_at: nowIso(),
+      last_comment_count: null,
+      ...(needBackfill ? { backfill_done_at: nowIso() } : {}),
+    }).eq("id", automation.id);
+    return { newEvents };
+  }
+
   const media = await getInstagramMedia(automation.platform_post_id, account.token);
   const count = media.commentsCount ?? null;
   if (needBackfill || count === null || count !== automation.last_comment_count) {

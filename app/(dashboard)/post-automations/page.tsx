@@ -1,3 +1,4 @@
+import { YOUTUBE_COMMENT_SCOPE } from "@/lib/platforms/youtube-comments";
 import { redirect } from "next/navigation";
 import { PostAutomationsPage } from "@/components/post-automations/post-automations-page";
 import type {
@@ -53,8 +54,8 @@ export default async function Page({ searchParams }: PageProps) {
     getCurrentProfile(),
     supabase
       .from("social_accounts")
-      .select("id, display_name, is_active")
-      .eq("platform", "INSTAGRAM")
+      .select("id, display_name, is_active, platform, granted_scopes")
+      .in("platform", ["INSTAGRAM", "YOUTUBE"])
       .is("disconnected_at", null)
       .order("created_at", { ascending: true }),
     supabase
@@ -81,10 +82,22 @@ export default async function Page({ searchParams }: PageProps) {
     }
   }
 
-  // 기본 계정을 맨 앞, 그다음 쓸 수 있는 계정, 다시 연결이 필요한 계정은 뒤로.
+  // 인스타 먼저, 그 안에서 기본 계정을 맨 앞, 그다음 쓸 수 있는 계정, 다시 연결이 필요한 계정은 뒤로.
   const accounts: AccountView[] = (accountRows ?? [])
-    .map((a) => ({ id: a.id, name: a.display_name, isActive: a.is_active, liveCount: liveCountByAccount.get(a.id) ?? 0 }))
-    .sort((x, y) => Number(isDefaultAccount(y.name)) - Number(isDefaultAccount(x.name)) || Number(y.isActive) - Number(x.isActive));
+    .map((a) => ({
+      id: a.id,
+      name: a.display_name,
+      platform: a.platform as AccountView["platform"],
+      isActive: a.is_active,
+      needsCommentScope: a.platform === "YOUTUBE" && !(a.granted_scopes ?? []).includes(YOUTUBE_COMMENT_SCOPE),
+      liveCount: liveCountByAccount.get(a.id) ?? 0,
+    }))
+    .sort(
+      (x, y) =>
+        Number(y.platform === "INSTAGRAM") - Number(x.platform === "INSTAGRAM") ||
+        Number(isDefaultAccount(y.name)) - Number(isDefaultAccount(x.name)) ||
+        Number(y.isActive) - Number(x.isActive),
+    );
 
   const selected =
     accounts.find((a) => a.id === params.account) ??

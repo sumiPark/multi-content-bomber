@@ -69,7 +69,7 @@ import { extractFirstFrame } from "@/lib/video/extract-frame";
 import { linkContentToMoa } from "@/app/(dashboard)/moa/actions";
 import { toast } from "@/components/ui/toast";
 import type { TemplateView } from "@/components/post-automations/types";
-import { AutomationBox, automationTargets, type WizardAutomations } from "./automation-box";
+import { AutomationBox, automationTargets, hasAutomatable, type WizardAutomations } from "./automation-box";
 import {
   EMPTY_MOA_LINK,
   MoaLinkBox,
@@ -1147,8 +1147,8 @@ export function UploadWizard({
             : undefined
         }
         automationSummary={
-          automationTemplates && selectedAccounts.some((a) => a.platform === "INSTAGRAM")
-            ? automationTargets(automations, selectedAccounts).map(([a]) => a.display_name ?? "(이름 없음)")
+          automationTemplates && hasAutomatable(selectedAccounts)
+            ? automationTargets(automations, selectedAccounts).map(([a]) => (a.platform === "YOUTUBE" ? `유튜브 ${a.display_name ?? ""}` : `@${(a.display_name ?? "").replace(/^@/, "")}`))
             : undefined
         }
       />
@@ -1340,7 +1340,7 @@ function WizardSummary({
               ) : (
                 <>
                   계정 {automationSummary.length}곳 · 게시되면 시작
-                  <span className="block text-xs text-muted-foreground">{automationSummary.map((n) => `@${n.replace(/^@/, "")}`).join(", ")}</span>
+                  <span className="block text-xs text-muted-foreground">{automationSummary.join(", ")}</span>
                 </>
               ),
           },

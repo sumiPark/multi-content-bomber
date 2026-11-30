@@ -29,9 +29,17 @@ interface BoxAccount {
   display_name: string | null;
 }
 
-/** 완료 때 보낼 설정 — 지금 고른 인스타 계정 것만 */
+const canAutomate = (a: BoxAccount) => a.platform === "INSTAGRAM" || a.platform === "YOUTUBE";
+const nameOf = (a: BoxAccount) => (a.platform === "YOUTUBE" ? (a.display_name ?? "(이름 없음)") : `@${(a.display_name ?? "(이름 없음)").replace(/^@/, "")}`);
+
+/** 완료 때 보낼 설정 — 지금 고른 인스타 · 유튜브 계정 것만 */
 export function automationTargets(state: WizardAutomations, accounts: BoxAccount[]): Array<[BoxAccount, WizardAutomation]> {
-  return accounts.filter((a) => a.platform === "INSTAGRAM" && state[a.id]).map((a) => [a, state[a.id]]);
+  return accounts.filter((a) => canAutomate(a) && state[a.id]).map((a) => [a, state[a.id]]);
+}
+
+/** 이 계정들 중 자동화를 켤 수 있는 계정이 있는지 (요약 줄 표시용) */
+export function hasAutomatable(accounts: BoxAccount[]): boolean {
+  return accounts.some(canAutomate);
 }
 
 export function AutomationBox({
@@ -49,7 +57,7 @@ export function AutomationBox({
   disabled?: boolean;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
-  const ig = accounts.filter((a) => a.platform === "INSTAGRAM");
+  const ig = accounts.filter(canAutomate);
   if (ig.length === 0) return null;
   const others = accounts.length - ig.length;
   const onCount = ig.filter((a) => state[a.id]).length;
@@ -71,16 +79,18 @@ export function AutomationBox({
           const cfg = state[a.id];
           return (
             <li key={a.id} className="flex items-start gap-2.5 py-2.5 first:pt-0 last:pb-0">
-              <PlatformIcon platform="INSTAGRAM" size={16} />
+              <PlatformIcon platform={a.platform} size={16} />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-sm font-semibold">@{(a.display_name ?? "(이름 없음)").replace(/^@/, "")}</span>
+                  <span className="text-sm font-semibold">{nameOf(a)}</span>
                   {cfg ? <Badge variant="ok">켜짐</Badge> : <Badge variant="secondary">꺼짐</Badge>}
                 </div>
                 <p className={cn("text-xs", cfg ? "text-ink-2" : "text-muted-foreground")}>
                   {cfg
                     ? `${templateSummary(cfg.config)}${cfg.product ? ` · ${cfg.product.name}` : ""}`
-                    : "첫 댓글 · 키워드 답글 · DM을 보낼 수 있어요."}
+                    : a.platform === "YOUTUBE"
+                      ? "첫 댓글 · 키워드 답글을 달 수 있어요. 유튜브는 DM이 없어요."
+                      : "첫 댓글 · 키워드 답글 · DM을 보낼 수 있어요."}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
@@ -113,7 +123,7 @@ export function AutomationBox({
         })}
       </ul>
 
-      {others > 0 && <p className="text-xs text-muted-foreground">유튜브 · 틱톡 · 스레드 계정은 아직 켤 수 없어요.</p>}
+      {others > 0 && <p className="text-xs text-muted-foreground">틱톡 · 스레드 계정은 아직 켤 수 없어요.</p>}
       {onCount > 0 && (
         <p className="text-xs text-muted-foreground">
           인포크링크 같은 다른 서비스의 자동 DM도 이 게시물에 켜면 같은 댓글에 두 번 반응해요. 한쪽만 켜 주세요.
@@ -131,6 +141,7 @@ export function AutomationBox({
           }}
           accountId={editingAccount.id}
           accountName={editingAccount.display_name}
+          platform={editingAccount.platform === "YOUTUBE" ? "YOUTUBE" : "INSTAGRAM"}
           templates={templates}
           onClose={() => setEditing(null)}
           onSaved={() => setEditing(null)}
