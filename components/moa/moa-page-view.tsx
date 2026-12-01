@@ -1,8 +1,9 @@
 import type { CSSProperties, ReactNode } from "react";
 import { AtSign, BookOpen, Globe, Mail, MessageCircle, Music2, Phone, Play, Store } from "lucide-react";
-import { formatPrice, visibleBlocks, type VisibleBlock } from "@/lib/moa/status";
+import { formatPrice, numberedCards, visibleBlocks, type VisibleBlock } from "@/lib/moa/status";
 import { FONT_STACK, radiusPx, themeColors } from "@/lib/moa/theme";
 import { linkStyleOf, parseVideoLink, parseYoutube, SOCIAL_LABEL, STICKER_COLOR, type MoaPageView, type SocialType, type Sticker } from "@/lib/moa/types";
+import { MoaNumberSearch } from "./moa-number-search";
 
 // 모아링크 공개 페이지 본문. 공개 주소(app/m/[slug])와 편집 화면 미리보기가 같이 쓴다.
 // 훅을 쓰지 않는 컴포넌트라 서버 · 클라이언트 어디서나 그린다. 방문 · 노출 · 클릭 기록은 MoaTracker가 따로 붙인다.
@@ -63,6 +64,8 @@ export function MoaPageView({
   } as CSSProperties;
 
   const href = (blockId: string) => (linkBase ? `${linkBase}/${blockId}` : undefined);
+  // 상품 번호 (0069) — 카드 배지와 번호 검색
+  const numberOf = (b: VisibleBlock) => (b.shopCode && b.shopProductId != null ? page.productNumbers?.[`${b.shopCode}:${b.shopProductId}`] : undefined);
 
   const buttonClass =
     t.buttonStyle === "fill"
@@ -232,7 +235,7 @@ export function MoaPageView({
         );
       }
       case "PRODUCT":
-        return <ProductCard key={b.id} b={b} href={href(b.id)} buttonClass={buttonClass} layout="list" />;
+        return <ProductCard key={b.id} b={b} no={numberOf(b)} href={href(b.id)} buttonClass={buttonClass} layout="list" />;
       case "SOCIAL": {
         const items = b.data.items ?? [];
         if (items.length === 0) return null;
@@ -272,7 +275,7 @@ export function MoaPageView({
             </h2>
             <div className={grid ? "grid grid-cols-2 gap-2.5" : "grid gap-2.5"}>
               {auto.map((p) => (
-                <ProductCard key={p.id} b={p} href={href(p.id)} buttonClass={buttonClass} layout={grid ? "grid" : "list"} />
+                <ProductCard key={p.id} b={p} no={numberOf(p)} href={href(p.id)} buttonClass={buttonClass} layout={grid ? "grid" : "list"} />
               ))}
             </div>
           </section>
@@ -282,6 +285,12 @@ export function MoaPageView({
   };
 
   const rendered = main.map(renderBlock).filter(Boolean);
+  // 번호 검색 (0069) — 번호가 붙은 상품이 있을 때만. 결과 카드는 목록과 같은 모양 · 같은 클릭 기록 주소.
+  const searchItems = numberedCards(page, now).map(({ no, block }) => ({
+    no,
+    name: block.title || block.product?.name || "",
+    node: <ProductCard b={block} no={no} href={href(block.id)} buttonClass={buttonClass} layout="list" />,
+  }));
 
   return (
     <div style={style} className="min-h-[var(--moa-vh)]">
@@ -319,6 +328,7 @@ export function MoaPageView({
             {page.bio && <p className="mt-1.5 max-w-[360px] text-sm whitespace-pre-line text-[var(--moa-muted)]">{page.bio}</p>}
           </header>
         )}
+        {searchItems.length > 0 && <MoaNumberSearch items={searchItems} />}
         {rendered.length > 0 ? rendered : emptyHint ? <p className="py-10 text-center text-sm text-[var(--moa-muted)]">{emptyHint}</p> : null}
       </div>
     </div>
@@ -417,7 +427,7 @@ function SaleBadge({ label }: { label: string }) {
 
 // 상품 카드 + 품절일 때 대체 상품 (0064). 원래 상품이 회색이면 아래에 대체 상품을 붙이고,
 // "품절 상품 숨기기"로 원래 상품이 숨는 경우엔 그 자리에 대체 상품만 보여 준다. 누르면 같은 블록 기록(?alt=1).
-function ProductCard(props: { b: VisibleBlock; href: string | undefined; buttonClass: string; layout: "list" | "grid" }) {
+function ProductCard(props: { b: VisibleBlock; no?: number; href: string | undefined; buttonClass: string; layout: "list" | "grid" }) {
   const { b, href } = props;
   if (!b.showAlt || !b.alt) return <ProductCardInner {...props} />;
   const altBlock: VisibleBlock = {
@@ -431,22 +441,31 @@ function ProductCard(props: { b: VisibleBlock; href: string | undefined; buttonC
     showAlt: false,
   };
   const altHref = href ? `${href}${href.includes("?") ? "&" : "?"}alt=1` : undefined;
-  if (b.sale.kind === "hidden") return <ProductCardInner {...props} b={altBlock} href={altHref} />;
+  // 대체 상품 카드에는 번호를 붙이지 않는다(번호는 원래 상품의 것)
+  if (b.sale.kind === "hidden") return <ProductCardInner {...props} no={undefined} b={altBlock} href={altHref} />;
   return (
     <>
       <ProductCardInner {...props} />
-      <ProductCardInner {...props} b={altBlock} href={altHref} />
+      <ProductCardInner {...props} no={undefined} b={altBlock} href={altHref} />
     </>
   );
 }
 
+// 상품 번호 배지 (0069) — 이름 앞에 작게
+function NoBadge({ no }: { no: number | undefined }) {
+  if (!no) return null;
+  return <span className="mr-1 font-bold text-[var(--moa-muted)] tabular-nums">#{no}</span>;
+}
+
 function ProductCardInner({
   b,
+  no,
   href,
   buttonClass,
   layout,
 }: {
   b: VisibleBlock;
+  no?: number;
   href: string | undefined;
   buttonClass: string;
   layout: "list" | "grid";
@@ -485,7 +504,10 @@ function ProductCardInner({
         </div>
         <div className={`flex flex-1 flex-col gap-0.5 p-2.5 ${gray ? "opacity-60" : ""}`}>
           <Stickers list={b.data.stickers} />
-          <p className="line-clamp-2 text-sm font-semibold">{name}</p>
+          <p className="line-clamp-2 text-sm font-semibold">
+            <NoBadge no={no} />
+            {name}
+          </p>
           {price && <p className="text-sm font-bold tabular-nums">{price}</p>}
         </div>
       </Tap>,
@@ -505,7 +527,10 @@ function ProductCardInner({
       </div>
       <div className={`min-w-0 flex-1 ${gray ? "opacity-60" : ""}`}>
         <Stickers list={b.data.stickers} />
-        <p className="line-clamp-2 text-sm font-semibold">{name}</p>
+        <p className="line-clamp-2 text-sm font-semibold">
+          <NoBadge no={no} />
+          {name}
+        </p>
         {b.subtitle && <p className="mt-0.5 line-clamp-1 text-xs text-[var(--moa-muted)]">{b.subtitle}</p>}
         {price && <p className="mt-1 text-sm font-bold tabular-nums">{price}</p>}
       </div>

@@ -27,6 +27,7 @@ export const getPublicPage = unstable_cache(
     }
     return { kind: "none" };
   },
-  ["moa-public-page-v1"],
+  // v2 — 상품 번호(0069) 추가
+  ["moa-public-page-v2"],
   { tags: [MOA_CACHE_TAG], revalidate: 300 },
 );

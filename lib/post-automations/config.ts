@@ -185,6 +185,32 @@ export function renderText(c: AutomationConfig, text: string, ctx: RenderContext
 export const utf8Bytes = (s: string) => new TextEncoder().encode(s).length;
 export const charCount = (s: string) => [...s].length;
 
+// ─────────────────────────────────────────────────────────────────────────────
+// 모아링크 상품 번호 줄 (0069) — 자동화 상품이 그 계정 공개 모아링크에 번호로 찾히는 카드로 있을 때만
+// 첫 댓글 · 답글 끝에 붙인다(사용자 결정, 2026-12-01). 번호는 서버가 모아링크에서 찾아 넘긴다(lib/moa/numbers.ts).
+//   - 답글은 "프로필"을 말하는 문구에만 붙인다(인스타 기본 답글은 DM 안내라 붙지 않는다)
+//   - 문구에 이미 같은 번호가 있으면 붙이지 않는다
+//   - 틱톡 댓글은 글자 수 상한이 짧아(150자 안팎, 실측 전) 넘으면 짧은 줄로, 그래도 넘으면 붙이지 않는다
+
+export const TIKTOK_COMMENT_MAX_CHARS = 150;
+export const moaNumberLine = (no: number) => `프로필 링크에서 #${no} 검색하면 바로 찾을 수 있어요.`;
+
+export function withMoaNumber(
+  text: string,
+  no: number | null,
+  opts: { platform: AutomationPlatform; kind: "first" | "reply" },
+): string {
+  if (!no || !text.trim()) return text;
+  if (new RegExp(`#${no}(?!\\d)`).test(text)) return text;
+  if (opts.kind === "reply" && !text.includes("프로필")) return text;
+  const max = opts.platform === "TIKTOK" ? TIKTOK_COMMENT_MAX_CHARS : Number.POSITIVE_INFINITY;
+  for (const line of [moaNumberLine(no), `(프로필 링크 #${no})`]) {
+    const next = `${text} ${line}`;
+    if (charCount(next) <= max) return next;
+  }
+  return text;
+}
+
 // 상품 링크에 붙이는 표시 — 몰 통계에서 DM 유입을 나눠 본다.
 export function withUtm(url: string, platform: AutomationPlatform, medium: "dm" | "comment", campaign?: string): string {
   try {

@@ -36,6 +36,7 @@ import {
   listVideoComments as listTikTokComments,
   replyToVideoComment as replyToTikTokComment,
 } from "@/lib/platforms/tiktok-business";
+import { productNumberForAccount } from "@/lib/moa/numbers";
 import { RateLimitedError, TokenExpiredError } from "@/lib/platforms/types";
 import type { createServiceClient } from "@/lib/supabase/service";
 import type { Database, Json } from "@/types/database";
@@ -45,6 +46,7 @@ import {
   effectiveReplyWhen,
   renderText,
   shopHomeUrl,
+  withMoaNumber,
   withUtm,
   type AutomationConfig,
   type AutomationPlatform,
@@ -170,13 +172,38 @@ export interface ProductInfo {
   name: string;
   url: string;
   soldOut: boolean;
+  /** 몰 · 몰 상품 번호 — 모아링크 카드와 같은 상품인지 맞춰 본다(0069) */
+  shopCode?: string;
+  shopProductId?: number;
 }
 
 export async function loadProduct(service: Service, productId: string | null): Promise<ProductInfo | null> {
   if (!productId) return null;
-  const { data } = await service.from("products").select("id, name, url, stock_status").eq("id", productId).maybeSingle();
+  const { data } = await service.from("products").select("id, name, url, stock_status, shop_code, shop_product_id").eq("id", productId).maybeSingle();
   if (!data) return null;
-  return { id: data.id, name: data.name, url: data.url, soldOut: data.stock_status !== "available" };
+  return {
+    id: data.id,
+    name: data.name,
+    url: data.url,
+    soldOut: data.stock_status !== "available",
+    shopCode: data.shop_code,
+    shopProductId: data.shop_product_id,
+  };
+}
+
+/**
+ * 모아링크 상품 번호 (0069) — 자동화 상품이 그 계정 공개 모아링크에서 번호로 찾히는 카드일 때만 번호를 준다.
+ * 판정은 공개 페이지 번호 검색과 같은 함수(numberedCards)라 댓글의 "#N"과 페이지가 어긋나지 않는다.
+ * 조회가 실패하면 번호 없이(지금 문구 그대로) 단다.
+ */
+async function moaNumberFor(service: Service, socialAccountId: string, product: ProductInfo | null): Promise<number | null> {
+  if (!product?.shopCode || product.shopProductId == null) return null;
+  try {
+    return await productNumberForAccount(service, socialAccountId, product.shopCode, product.shopProductId);
+  } catch (e) {
+    console.error("[post-automations] 모아링크 번호 조회 실패:", errMsg(e));
+    return null;
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -558,7 +585,11 @@ export async function processEvent(service: Service, eventId: string, opts: { fo
       if (!text) {
         await service.from("post_automation_events").update({ reply_status: "SKIPPED", locked_at: null }).eq("id", ev.id);
       } else {
-        const rendered = renderText(cfg, text, { productName: product?.name ?? null, username: ev.commenter_username });
+        const rendered = withMoaNumber(
+          renderText(cfg, text, { productName: product?.name ?? null, username: ev.commenter_username }),
+          await moaNumberFor(service, automation.social_account_id, product),
+          { platform: account.platform as AutomationPlatform, kind: "reply" },
+        );
         try {
           const res =
             account.platform === "YOUTUBE"
@@ -672,7 +703,11 @@ export async function postFirstComment(service: Service, automationId: string): 
     }
     const account = await loadAccount(service, a.social_account_id);
     const product = await loadProduct(service, a.product_id);
-    const text = renderText(cfg, cfg.first.text, { productName: product?.name ?? null });
+    const text = withMoaNumber(
+      renderText(cfg, cfg.first.text, { productName: product?.name ?? null }),
+      await moaNumberFor(service, a.social_account_id, product),
+      { platform: account.platform as AutomationPlatform, kind: "first" },
+    );
     const res =
       account.platform === "YOUTUBE"
         ? await postVideoComment(account.token, a.platform_post_id!, text)

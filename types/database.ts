@@ -3395,6 +3395,25 @@ export type Database = {
         Update: Partial<Database["public"]["Tables"]["moa_blocks"]["Insert"]>
         Relationships: []
       }
+      // 0069 — 계정 페이지별 상품 번호(#N). 상품 카드가 생기면 트리거가 붙인다
+      moa_product_numbers: {
+        Row: {
+          page_id: string
+          shop_code: string
+          shop_product_id: number
+          no: number
+          created_at: string
+        }
+        Insert: {
+          page_id: string
+          shop_code: string
+          shop_product_id: number
+          no: number
+          created_at?: string
+        }
+        Update: Partial<Database["public"]["Tables"]["moa_product_numbers"]["Insert"]>
+        Relationships: []
+      }
       moa_product_status: {
         Row: {
           shop_code: string

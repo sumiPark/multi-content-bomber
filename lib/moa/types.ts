@@ -255,4 +255,6 @@ export interface MoaPageView {
   noticeText: string;
   noticeUrl: string | null;
   blocks: MoaBlockView[];
+  /** 상품 번호 (0069) — productKey(몰, 상품 번호) → #N. 카드 배지 · 번호 검색 · 댓글 자동화 번호 줄이 같이 쓴다 */
+  productNumbers?: Record<string, number>;
 }

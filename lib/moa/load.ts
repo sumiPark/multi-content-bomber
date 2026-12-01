@@ -64,8 +64,9 @@ export function toBlockView(b: BlockRow, status: Map<string, StatusRow>): MoaBlo
   };
 }
 
-export function toPageView(p: PageRow, blocks: MoaBlockView[]): MoaPageView {
+export function toPageView(p: PageRow, blocks: MoaBlockView[], productNumbers?: Record<string, number>): MoaPageView {
   return {
+    productNumbers,
     id: p.id,
     slug: p.slug,
     title: p.title,
@@ -121,6 +122,13 @@ export async function loadPageView(service: Service, page: PageRow): Promise<Moa
     .is("deleted_at", null)
     .order("position", { ascending: true });
   if (error) throw new Error(`블록 조회 실패: ${error.message}`);
-  const status = await loadStatusMap(service, blocks ?? []);
-  return toPageView(page, (blocks ?? []).map((b) => toBlockView(b, status)));
+  const [status, productNumbers] = await Promise.all([loadStatusMap(service, blocks ?? []), loadProductNumbers(service, page.id)]);
+  return toPageView(page, (blocks ?? []).map((b) => toBlockView(b, status)), productNumbers);
+}
+
+/** 페이지 상품 번호 (0069) — productKey → #N */
+export async function loadProductNumbers(service: Service, pageId: string): Promise<Record<string, number>> {
+  const { data, error } = await service.from("moa_product_numbers").select("shop_code, shop_product_id, no").eq("page_id", pageId);
+  if (error) throw new Error(`상품 번호 조회 실패: ${error.message}`);
+  return Object.fromEntries((data ?? []).map((n) => [productKey(n.shop_code, n.shop_product_id), n.no]));
 }

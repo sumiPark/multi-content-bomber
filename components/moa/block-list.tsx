@@ -219,6 +219,8 @@ export function BlockList({
     const price = b.kind === "PRODUCT" ? formatPrice(b.product?.price ?? null) : null;
     const shared = sharedWith(b);
     const memberCount = b.kind === "GROUP" ? childrenOf(b.id).length : 0;
+    // 상품 번호 (0069) — 댓글 자동화 "#N 검색" 줄과 공개 페이지 번호 검색에 쓰는 번호
+    const no = b.kind === "PRODUCT" && b.shopCode && b.shopProductId != null ? page.productNumbers?.[`${b.shopCode}:${b.shopProductId}`] : undefined;
     return (
       <div className={cn("flex items-center gap-2.5 px-3 py-2.5", !b.enabled && "opacity-60")}>
         {grip}
@@ -231,7 +233,10 @@ export function BlockList({
           </span>
         )}
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium">{blockName(b)}</p>
+          <p className="truncate text-sm font-medium">
+            {no && <span className="mr-1 text-muted-foreground tabular-nums">#{no}</span>}
+            {blockName(b)}
+          </p>
           <div className="mt-0.5 flex flex-wrap items-center gap-1">
             <span className="text-xs text-muted-foreground">{BLOCK_KIND_LABEL[b.kind]}</span>
             {b.kind === "GROUP" && <span className="text-xs text-muted-foreground tabular-nums">· 블록 {memberCount}개</span>}

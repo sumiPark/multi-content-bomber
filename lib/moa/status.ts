@@ -94,6 +94,38 @@ export function visibleBlocks(page: MoaPageView, now: number) {
   return { main, auto: [...pinned, ...rest] };
 }
 
+export interface NumberedCard {
+  no: number;
+  block: VisibleBlock;
+}
+
+/**
+ * 번호로 찾을 수 있는 상품 카드 (0069) — 공개 페이지 번호 검색과 댓글 자동화 "#N" 줄이 같이 쓴다(둘이 어긋나지 않게).
+ *   - 번호가 있는 상품 카드 중 관리자가 켜 둔 것 · 공개 기간 안 · 그룹이 켜진 것 · 몰에서 지우지 않은 것
+ *   - "최근 소개한 상품" 개수 상한에 밀려 목록에 안 보이는 카드도 찾는다
+ *   - "품절 상품 숨기기"로 숨은 카드도 검색에서는 회색으로 보인다(번호를 찾은 사람에게 품절을 알려 준다)
+ * 같은 상품 카드가 둘이면(메인 목록 · 최근 소개 구역) 하나만.
+ */
+export function numberedCards(page: MoaPageView, now: number): NumberedCard[] {
+  const numbers = page.productNumbers ?? {};
+  const groups = new Map(page.blocks.filter((b) => b.kind === "GROUP").map((g) => [g.id, g]));
+  const out = new Map<number, NumberedCard>();
+  for (const b of page.blocks) {
+    if (b.kind !== "PRODUCT" || !b.shopCode || b.shopProductId == null) continue;
+    const no = numbers[`${b.shopCode}:${b.shopProductId}`];
+    if (!no || out.has(no)) continue;
+    if (!b.enabled || !inSchedule(b, now)) continue;
+    const group = b.groupId ? groups.get(b.groupId) : undefined;
+    if (group && (!group.enabled || !inSchedule(group, now))) continue;
+    if (b.product?.landingStatus === "deleted") continue;
+    const shown = saleDisplay(b.product?.landingStatus ?? null, page.hideSoldOut);
+    const showAlt = altActive(b, page.hideSoldOut);
+    const sale: SaleDisplay = shown.kind === "hidden" ? { kind: "gray", label: shown.label } : shown;
+    out.set(no, { no, block: { ...b, sale, showAlt } });
+  }
+  return [...out.values()].sort((a, b) => b.no - a.no);
+}
+
 export function formatPrice(price: number | null): string | null {
   return price == null ? null : `${price.toLocaleString("ko-KR")}원`;
 }
