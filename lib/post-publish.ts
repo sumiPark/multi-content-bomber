@@ -1,8 +1,8 @@
 // 발행이 끝난 뒤 이어서 할 일 — 발행 워커(worker/processors/publish-processor.ts)가 한 곳에서 부른다.
 // 게시는 이미 끝났으므로 여기서 무엇이 실패해도 발행 결과(SUCCESS)는 그대로 둔다(던지지 않는다).
 //
-//   runAfterPublish   발행 성공 — 콘텐츠 생성에서 켜 둔 댓글 · DM 자동화(WAITING)를 시작하고 첫 댓글을 단다,
-//                     모아링크에 "게시되면" 공개할 상품 카드를 공개한다(0065). 단계마다 따로 try/catch
+//   runAfterPublish   발행 성공 — 모아링크에 "게시되면" 공개할 상품 카드를 공개하고(0065),
+//                     콘텐츠 생성에서 켜 둔 댓글 · DM 자동화(WAITING)를 시작해 첫 댓글을 단다. 단계마다 따로 try/catch
 //   runAfterPublishFailed  최종 실패 — 기다리던 자동화를 "발행 실패로 멈춤"으로
 //
 // 시리즈 회차 기록(recordSeriesEpisode)은 아직 publish-processor 안에 있다. 옮길 때 이 파일로 모은다.
@@ -22,21 +22,22 @@ export interface PublishedContext {
 const DAY_MS = 24 * 60 * 60_000;
 
 export async function runAfterPublish(service: Service, ctx: PublishedContext): Promise<void> {
-  try {
-    await startWaitingAutomations(service, ctx);
-  } catch (err) {
-    console.error(
-      `[post-publish] 댓글 · DM 자동화 시작 실패 — 발행은 완료 (job=${ctx.publishJobId}):`,
-      err instanceof Error ? err.message : err,
-    );
-  }
   // 모아링크 콘텐츠 연동(0065) — 게시되면 공개할 상품 카드를 공개한다. 실패하면 3분 점검이 다시 시도한다.
+  // 첫 댓글보다 먼저 — 카드가 생겨야 상품 번호(0069)가 붙고, 첫 댓글에 "#N 검색" 줄이 들어간다.
   try {
     const applied = await revealForPublishedJob(service, ctx.publishJobId);
     if (applied > 0) console.log(`[post-publish] 모아링크 카드 ${applied}개 공개 (job=${ctx.publishJobId})`);
   } catch (err) {
     console.error(
       `[post-publish] 모아링크 카드 공개 실패 — 발행은 완료, 3분 점검이 다시 시도 (job=${ctx.publishJobId}):`,
+      err instanceof Error ? err.message : err,
+    );
+  }
+  try {
+    await startWaitingAutomations(service, ctx);
+  } catch (err) {
+    console.error(
+      `[post-publish] 댓글 · DM 자동화 시작 실패 — 발행은 완료 (job=${ctx.publishJobId}):`,
       err instanceof Error ? err.message : err,
     );
   }
