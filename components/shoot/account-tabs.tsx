@@ -19,15 +19,12 @@ export function AccountTabs({
   active,
   label,
   icon,
-  extra,
 }: {
   tabs: AccountTab[];
   active: string;
   label: string;
   /** 탭 이름 앞 아이콘(키별) — 댓글 · DM 자동화의 플랫폼 탭 */
   icon?: (key: string) => ReactNode;
-  /** 탭 줄 끝에 붙는 칸 — 댓글 · DM 자동화의 "다시 연결 필요" 펼치기 */
-  extra?: ReactNode;
 }) {
   return (
     <nav className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0" aria-label={label}>
@@ -55,7 +52,6 @@ export function AccountTabs({
             )}
           </Link>
         ))}
-        {extra}
       </div>
     </nav>
   );
