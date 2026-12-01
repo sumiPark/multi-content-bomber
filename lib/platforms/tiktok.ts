@@ -199,9 +199,11 @@ async function finishTikTokPublish(
   }
 
   // 게시물 id가 끝내 안 채워지면 publish_id로 남긴다(성과 수집에서 이 게시물은 발행 작업과 연결되지 않는다).
+  // 주소는 `tiktok.com/@/video/<번호>` — 아이디 없는 `tiktok.com/video/<번호>`는 틱톡 404로 가고,
+  // 아이디 자리를 `@`로 비워 두면 영상이 열린다(2026-11-30 실측).
   return {
     platformPostId: postId ?? publishId,
-    platformPostUrl: postId ? `https://www.tiktok.com/video/${postId}` : "https://www.tiktok.com/",
+    platformPostUrl: postId ? `https://www.tiktok.com/@/video/${postId}` : "https://www.tiktok.com/",
   };
 }
 
