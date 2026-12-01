@@ -26,10 +26,6 @@ export const metadata = {
 const DEFAULT_ACCOUNT_NAME = "fruit_cuma";
 const isDefaultAccount = (name: string | null) => name?.replace(/^@/, "").toLowerCase() === DEFAULT_ACCOUNT_NAME;
 
-// 집계용 기록은 1,000행씩 나눠 읽는다(PostgREST 한 번 응답 상한).
-const EVENT_PAGE = 1000;
-const EVENT_MAX_PAGES = 50;
-
 const LIVE: AutomationStatus[] = ["ACTIVE", "PAUSED", "WAITING"];
 
 function parseConfigSafe(json: unknown): AutomationConfig {
@@ -37,7 +33,7 @@ function parseConfigSafe(json: unknown): AutomationConfig {
   return r.success ? r.data : defaultConfig("INSTAGRAM");
 }
 
-const emptyStats = (): AutomationStats => ({ target: 0, dmSent: 0, replySent: 0, unknown: 0, failed: 0, skipped: 0, clicks: 0 });
+const emptyStats = (): AutomationStats => ({ total: 0, target: 0, dmSent: 0, replySent: 0, unknown: 0, failed: 0, skipped: 0, clicks: 0 });
 
 interface PageProps {
   searchParams: Promise<{ account?: string }>;
@@ -120,30 +116,28 @@ export default async function Page({ searchParams }: PageProps) {
   const stats = new Map<string, AutomationStats>(ids.map((id) => [id, emptyStats()]));
 
   if (ids.length) {
-    // 기록 집계 — 설정별 DM · 답글 · 확인 필요 · 실패 · 건너뜀
-    for (let page = 0; page < EVENT_MAX_PAGES; page++) {
-      const from = page * EVENT_PAGE;
-      const { data: events } = await supabase
-        .from("post_automation_events")
-        .select("id, automation_id, dm_status, reply_status, step2_status, skip_reason")
-        .in("automation_id", ids)
-        .order("id", { ascending: true })
-        .range(from, from + EVENT_PAGE - 1);
-      for (const e of events ?? []) {
-        const s = stats.get(e.automation_id);
-        if (!s) continue;
-        if (!e.skip_reason) s.target += 1;
-        if (e.skip_reason || e.dm_status === "SKIPPED") s.skipped += 1;
-        if (e.dm_status === "SENT") s.dmSent += 1;
-        if (e.reply_status === "SENT") s.replySent += 1;
-        if (e.dm_status === "UNKNOWN") s.unknown += 1;
-        if (e.dm_status === "FAILED" || e.reply_status === "FAILED" || e.step2_status === "FAILED") s.failed += 1;
-      }
-      if (!events || events.length < EVENT_PAGE) break;
+    // 기록 집계 — 설정별 전체 · 반응 · DM · 답글 · 확인 필요 · 실패 · 건너뜀. DB가 합계만 돌려준다(0070) —
+    // 게시물마다 댓글이 몇백 개씩 쌓여도 줄을 받아 세지 않는다.
+    // 버튼 클릭 합계도 같이 읽는다
+    const [{ data: sums, error: sumError }, { data: links }] = await Promise.all([
+      supabase.rpc("post_automation_stats", { p_ids: ids }),
+      supabase.from("post_automation_links").select("automation_id, clicks").in("automation_id", ids),
+    ]);
+    if (sumError) console.error("[post-automations] 기록 집계 실패:", sumError.message);
+    for (const r of sums ?? []) {
+      const s = stats.get(r.automation_id);
+      if (!s) continue;
+      Object.assign(s, {
+        total: r.total,
+        target: r.target,
+        dmSent: r.dm_sent,
+        replySent: r.reply_sent,
+        unknown: r.unknown,
+        failed: r.failed,
+        skipped: r.skipped,
+      });
     }
 
-    // 버튼 클릭 합계
-    const { data: links } = await supabase.from("post_automation_links").select("automation_id, clicks").in("automation_id", ids);
     for (const l of links ?? []) {
       const s = stats.get(l.automation_id);
       if (s) s.clicks += l.clicks;

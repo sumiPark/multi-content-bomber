@@ -519,19 +519,48 @@ export interface EventView {
   resolution: string | null;
 }
 
-export async function listAutomationEvents(automationId: string): Promise<ActionResult<{ events: EventView[] }>> {
+// 한 번에 읽는 기록 수 — 게시물마다 댓글이 몇백 개씩 쌓여도 서랍이 바로 열리게 나눠 읽는다("더 보기")
+const EVENT_PAGE_SIZE = 50;
+const EVENT_SELECT =
+  "id, commenter_username, comment_text, commented_at, source, matched_keyword, skip_reason, dm_status, dm_format, dm_fallback, dm_error, dm_sent_at, step2_status, reply_status, reply_text, reply_error, resolution, created_at";
+
+export type EventListFilter = "all" | "check" | "fail" | "skip";
+export interface EventCursor {
+  createdAt: string;
+  id: string;
+}
+
+/** 활동 기록 한 쪽(최근 순). 거르기는 DB에서 — 화면 숫자(0070 post_automation_stats)와 같은 기준. cursor는 앞 쪽 마지막 기록. */
+export async function listAutomationEvents(
+  automationId: string,
+  opts: { filter?: EventListFilter; cursor?: EventCursor | null } = {},
+): Promise<ActionResult<{ events: EventView[]; nextCursor: EventCursor | null }>> {
   const supabase = await createClient();
   // RLS(같은 조직 SELECT)로 읽는다
-  const { data, error } = await supabase
+  let q = supabase
     .from("post_automation_events")
-    .select("id, commenter_username, comment_text, commented_at, source, matched_keyword, skip_reason, dm_status, dm_format, dm_fallback, dm_error, dm_sent_at, step2_status, reply_status, reply_text, reply_error, resolution, created_at")
-    .eq("automation_id", automationId)
+    .select(EVENT_SELECT)
+    .eq("automation_id", automationId);
+  const filter = opts.filter ?? "all";
+  if (filter === "check") q = q.eq("dm_status", "UNKNOWN");
+  else if (filter === "fail") q = q.or("dm_status.eq.FAILED,reply_status.eq.FAILED,step2_status.eq.FAILED");
+  else if (filter === "skip") q = q.or("skip_reason.not.is.null,dm_status.eq.SKIPPED");
+  const c = opts.cursor;
+  // 같은 시각이 겹쳐도 빠지지 않게 (시각, id) 순으로 이어 읽는다
+  if (c) q = q.or(`created_at.lt."${c.createdAt}",and(created_at.eq."${c.createdAt}",id.lt.${c.id})`);
+  const { data, error } = await q
     .order("created_at", { ascending: false })
-    .limit(200);
+    .order("id", { ascending: false })
+    .limit(EVENT_PAGE_SIZE + 1);
   if (error) return { ok: false, error: error.message };
+  const rows = data ?? [];
+  const more = rows.length > EVENT_PAGE_SIZE;
+  const page = more ? rows.slice(0, EVENT_PAGE_SIZE) : rows;
+  const last = page[page.length - 1];
   return {
     ok: true,
-    events: (data ?? []).map((e) => ({
+    nextCursor: more && last ? { createdAt: last.created_at, id: last.id } : null,
+    events: page.map((e) => ({
       id: e.id,
       username: e.commenter_username,
       text: e.comment_text,

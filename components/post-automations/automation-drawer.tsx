@@ -20,6 +20,7 @@ import {
   deleteAutomation,
   listAutomationEvents,
   resolveUnknownEvent,
+  type EventCursor,
   type EventView,
 } from "@/app/(dashboard)/post-automations/actions";
 import { Badge } from "@/components/ui/badge";
@@ -48,10 +49,6 @@ const SKIP_REASON: Record<string, string> = {
   REPLY_OF_REPLY: "답글(대댓글)이라 제외했어요.",
 };
 
-const isCheck = (e: EventView) => e.dmStatus === "UNKNOWN";
-const isFail = (e: EventView) => e.dmStatus === "FAILED" || e.replyStatus === "FAILED" || e.step2Status === "FAILED";
-const isSkip = (e: EventView) => !!e.skipReason || e.dmStatus === "SKIPPED";
-const FILTERS: Record<EventFilter, (e: EventView) => boolean> = { all: () => true, check: isCheck, fail: isFail, skip: isSkip };
 
 export function AutomationDrawer({
   automation: a,
@@ -81,28 +78,44 @@ export function AutomationDrawer({
   const router = useRouter();
   const c = a.config;
   const [filter, setFilter] = useState<EventFilter>(initialFilter);
-  const [events, setEvents] = useState<EventView[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  // 받아 온 기록 — 어떤 거르기 · 다시 읽기 차례의 것인지(key)를 같이 둬서, 바뀌면 그 자리에서 "불러오는 중"이 된다
+  const [page, setPage] = useState<{ key: string; events: EventView[]; cursor: EventCursor | null; error: string | null } | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [reload, setReload] = useState(0);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [resendTarget, setResendTarget] = useState<EventView | null>(null);
   const [busyEvent, setBusyEvent] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  // 활동 기록 — 열 때 · 처리한 뒤 다시 읽는다
+  // 활동 기록 — 열 때 · 거르기를 바꿀 때 · 처리한 뒤 첫 쪽부터 다시 읽는다. 거르기는 DB에서(댓글이 몇백 개여도 50개씩).
+  const pageKey = `${a.id}:${filter}:${reload}`;
+  const current = page?.key === pageKey ? page : null;
+  const events = current ? current.events : null;
+  const cursor = current?.cursor ?? null;
+  const loadError = current?.error ?? null;
   useEffect(() => {
     let cancelled = false;
-    listAutomationEvents(a.id).then((r) => {
+    listAutomationEvents(a.id, { filter }).then((r) => {
       if (cancelled) return;
-      if (r.ok) {
-        setEvents(r.events);
-        setLoadError(null);
-      } else setLoadError(r.error);
+      setPage(r.ok ? { key: pageKey, events: r.events, cursor: r.nextCursor, error: null } : { key: pageKey, events: [], cursor: null, error: r.error });
     });
     return () => {
       cancelled = true;
     };
-  }, [a.id, reload]);
+  }, [a.id, filter, pageKey]);
+
+  function loadMore() {
+    if (!current || !cursor || loadingMore) return;
+    setLoadingMore(true);
+    listAutomationEvents(a.id, { filter, cursor }).then((r) => {
+      setLoadingMore(false);
+      if (!r.ok) {
+        toast(`기록을 더 불러오지 못했어요: ${r.error}`, "risk");
+        return;
+      }
+      setPage((prev) => (prev && prev.key === pageKey ? { ...prev, events: [...prev.events, ...r.events], cursor: r.nextCursor } : prev));
+    });
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -153,9 +166,10 @@ export function AutomationDrawer({
     });
   }
 
-  const list = events ?? [];
-  const shown = list.filter(FILTERS[filter]);
-  const count = (k: EventFilter) => list.filter(FILTERS[k]).length;
+  const shown = events ?? [];
+  // 거르기 숫자는 화면 집계(0070)와 같은 기준의 전체 합계 — 지금 받아 온 쪽 수가 아니다
+  const COUNTS: Record<EventFilter, number> = { all: a.stats.total, check: a.stats.unknown, fail: a.stats.failed, skip: a.stats.skipped };
+  const count = (k: EventFilter) => COUNTS[k].toLocaleString("ko-KR");
   const triggerOn = c.dm.on || c.reply.on;
 
   return (
@@ -296,13 +310,6 @@ export function AutomationDrawer({
             </div>
             {!triggerOn ? (
               <p className="text-xs text-muted-foreground">답글 · DM이 꺼져 있어 댓글 기록이 없어요.</p>
-            ) : loadError ? (
-              <p className="text-xs text-risk">기록을 불러오지 못했어요: {loadError}</p>
-            ) : events === null ? (
-              <p className="flex items-center gap-1.5 py-4 text-xs text-muted-foreground">
-                <LoaderCircle className="size-3.5 animate-spin" />
-                기록을 불러오고 있어요
-              </p>
             ) : (
               <>
                 <Segmented
@@ -317,21 +324,38 @@ export function AutomationDrawer({
                     { value: "skip", label: `건너뜀 ${count("skip")}` },
                   ]}
                 />
-                {shown.length === 0 ? (
-                  <p className="py-4 text-xs text-muted-foreground">{list.length === 0 ? "아직 반응한 댓글이 없어요." : "이 조건의 기록이 없어요."}</p>
+                {loadError ? (
+                  <p className="py-4 text-xs text-risk">기록을 불러오지 못했어요: {loadError}</p>
+                ) : events === null ? (
+                  <p className="flex items-center gap-1.5 py-4 text-xs text-muted-foreground">
+                    <LoaderCircle className="size-3.5 animate-spin" />
+                    기록을 불러오고 있어요
+                  </p>
+                ) : shown.length === 0 ? (
+                  <p className="py-4 text-xs text-muted-foreground">{filter === "all" ? "아직 반응한 댓글이 없어요." : "이 조건의 기록이 없어요."}</p>
                 ) : (
-                  <ul>
-                    {shown.map((e) => (
-                      <EventRow
-                        key={e.id}
-                        e={e}
-                        canManage={canManage}
-                        busy={isPending && busyEvent === e.id}
-                        onMarkSent={() => resolve(e, "MARKED_SENT")}
-                        onResend={() => setResendTarget(e)}
-                      />
-                    ))}
-                  </ul>
+                  <>
+                    <ul>
+                      {shown.map((e) => (
+                        <EventRow
+                          key={e.id}
+                          e={e}
+                          canManage={canManage}
+                          busy={isPending && busyEvent === e.id}
+                          onMarkSent={() => resolve(e, "MARKED_SENT")}
+                          onResend={() => setResendTarget(e)}
+                        />
+                      ))}
+                    </ul>
+                    {cursor && (
+                      <div className="pt-3 text-center">
+                        <Button variant="outline" size="sm" onClick={loadMore} disabled={loadingMore}>
+                          {loadingMore && <LoaderCircle className="size-3.5 animate-spin" />}
+                          더 보기
+                        </Button>
+                      </div>
+                    )}
+                  </>
                 )}
               </>
             )}

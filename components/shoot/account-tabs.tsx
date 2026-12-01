@@ -7,7 +7,10 @@ import { cn } from "@/lib/utils";
 export interface AccountTab {
   key: string;
   label: string;
-  count: number;
+  /** 없으면 숫자를 붙이지 않는다 */
+  count?: number;
+  /** 숫자의 뜻(마우스를 올리면 · 화면 읽기) — 예: "진행 중인 게시물 3개" */
+  countLabel?: string;
   href: string;
 }
 
@@ -41,7 +44,15 @@ export function AccountTabs({
           >
             {icon?.(t.key)}
             {t.label}
-            <span className={cn("text-xs font-medium tabular-nums", active === t.key ? "text-primary" : "text-muted-foreground")}>{t.count}</span>
+            {t.count !== undefined && (
+              <span
+                title={t.countLabel}
+                aria-label={t.countLabel}
+                className={cn("text-xs font-medium tabular-nums", active === t.key ? "text-primary" : "text-muted-foreground")}
+              >
+                {t.count}
+              </span>
+            )}
           </Link>
         ))}
         {extra}

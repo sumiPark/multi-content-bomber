@@ -3741,6 +3741,20 @@ export type Database = {
         Args: { p_code: string }
         Returns: string | null
       }
+      // 설정별 활동 기록 합계 (0070, security invoker — RLS 그대로)
+      post_automation_stats: {
+        Args: { p_ids: string[] }
+        Returns: {
+          automation_id: string
+          total: number
+          target: number
+          dm_sent: number
+          reply_sent: number
+          unknown: number
+          failed: number
+          skipped: number
+        }[]
+      }
       claim_due_publish_jobs: {
         Args: {
           p_limit?: number

@@ -9,6 +9,8 @@ export type AutomationSource = "MENU" | "WIZARD" | "SHOOT";
 
 /** 설정 하나의 누적 집계 (post_automation_events · post_automation_links) */
 export interface AutomationStats {
+  /** 활동 기록 전체 (건너뛴 것 포함) */
+  total: number;
   /** 반응 대상 — 건너뛴 이유(skip_reason)가 없는 기록 */
   target: number;
   dmSent: number;
