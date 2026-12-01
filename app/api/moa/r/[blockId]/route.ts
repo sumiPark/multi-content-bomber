@@ -2,12 +2,13 @@ import { NextResponse, after, type NextRequest } from "next/server";
 import { inSchedule, saleDisplay } from "@/lib/moa/status";
 import { MOA_HOST, publicUrl } from "@/lib/moa/slug";
 import { blockTarget, cleanCampaign, cleanSession, clientIp, detectSource, isBot, visitorHash, withUtm } from "@/lib/moa/track";
-import { parseBlockData } from "@/lib/moa/types";
+import { parseBlockData, parseVideoLink } from "@/lib/moa/types";
 import { createServiceClient } from "@/lib/supabase/service";
 
 // 모아링크 클릭 — 기록하고 목적지로 보낸다 (moa.cuma.co.kr/r/<블록>은 proxy가 여기로 넘긴다).
 // 서버가 기록하므로 스크립트가 막힌 브라우저에서도 클릭이 빠지지 않는다. 기록은 응답을 보낸 뒤(after) 넣는다.
 //   ?i=  SOCIAL 블록의 몇 번째 버튼인지
+//   ?v=1 상품 카드의 영상 링크(0068) — 영상 클릭으로 따로 기록
 //   ?s=  방문 표시(sessionStorage), ?c= 캠페인 링크 값
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -32,12 +33,15 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ blockId
   const pageUrl = host === MOA_HOST ? publicUrl(page.slug) : new URL(`/m/${page.slug}`, request.url).toString();
 
   const sp = request.nextUrl.searchParams;
+  const wantVideo = sp.get("v") === "1" && block.kind === "PRODUCT";
   // 대체 상품 카드(?alt=1) — 대체 상품이 판매 중일 때만 그쪽으로 보낸다
-  const useAlt = sp.get("alt") === "1" && !!block.alt_shop_code && block.alt_shop_product_id != null;
+  const useAlt = !wantVideo && sp.get("alt") === "1" && !!block.alt_shop_code && block.alt_shop_product_id != null;
   const shopCode = useAlt ? block.alt_shop_code : block.shop_code;
   const shopProductId = useAlt ? block.alt_shop_product_id : block.shop_product_id;
   let target: string | null;
-  if (useAlt) {
+  if (wantVideo) {
+    target = parseVideoLink(parseBlockData(block.data).videoUrl)?.url ?? null;
+  } else if (useAlt) {
     target = blockTarget({ kind: "PRODUCT", url: null, shop_code: shopCode, shop_product_id: shopProductId });
   } else if (block.kind === "SOCIAL") {
     const items = parseBlockData(block.data).items ?? [];
@@ -74,6 +78,7 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ blockId
       page_id: page.id,
       block_id: block.id,
       kind: "CLICK",
+      target: wantVideo ? "video" : "",
       session_id: cleanSession(sp.get("s")) ?? "",
       visitor_hash: visitorHash(clientIp(request.headers), ua),
       source: detectSource(ua, request.headers.get("referer")),

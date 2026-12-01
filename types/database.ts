@@ -3439,6 +3439,8 @@ export type Database = {
           visitor_hash: string | null
           source: string
           campaign: string
+          // 0068 — '' 카드 · 'video' 상품 카드 영상 링크
+          target: "" | "video"
           created_at: string
         }
         Insert: {
@@ -3449,6 +3451,7 @@ export type Database = {
           visitor_hash?: string | null
           source?: string
           campaign?: string
+          target?: "" | "video"
           created_at?: string
         }
         Update: Partial<Database["public"]["Tables"]["moa_events"]["Insert"]>
@@ -3486,6 +3489,7 @@ export type Database = {
           impressions: number
           clicks: number
           click_visits: number
+          video_clicks: number
         }
         Insert: {
           day: string
@@ -3494,6 +3498,7 @@ export type Database = {
           impressions?: number
           clicks?: number
           click_visits?: number
+          video_clicks?: number
         }
         Update: Partial<Database["public"]["Tables"]["moa_daily_block_stats"]["Insert"]>
         Relationships: []
@@ -3521,6 +3526,8 @@ export type Database = {
           last_error: string | null
           created_by: string | null
           created_at: string
+          // 0068 — 영상 링크 확인 시각
+          video_checked_at: string | null
         }
         Insert: {
           id?: string
@@ -3542,6 +3549,7 @@ export type Database = {
           last_error?: string | null
           created_by?: string | null
           created_at?: string
+          video_checked_at?: string | null
         }
         Update: Partial<Database["public"]["Tables"]["moa_content_links"]["Insert"]>
         Relationships: []

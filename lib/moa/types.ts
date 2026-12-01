@@ -71,6 +71,67 @@ export function parseYoutube(url: string | null | undefined): { id: string; shor
   return id ? { id, shorts: false } : null;
 }
 
+// 상품 카드의 영상 링크 (0068) — 그 상품을 소개한 유튜브 · 인스타 · 틱톡 게시물
+export type VideoPlatform = "youtube" | "instagram" | "tiktok";
+export interface VideoLink {
+  platform: VideoPlatform;
+  /** 정리한 주소 — 이 주소로 보낸다 */
+  url: string;
+  /** 카드 버튼 문구 */
+  label: string;
+}
+
+/**
+ * 영상 링크 주소 확인 · 정리. 유튜브 영상 · 쇼츠, 인스타 릴스 · 게시물, 틱톡 영상만 받고 나머지는 null.
+ * 틱톡 `tiktok.com/video/<번호>`(발행 기록에 남는 형식)는 틱톡 404로 가서 `tiktok.com/@/video/<번호>`로 바꾼다
+ * (2026-11-30 실측: 아이디를 비워도 영상이 열린다).
+ */
+export function parseVideoLink(url: string | null | undefined, opts: { shorts?: boolean } = {}): VideoLink | null {
+  if (!url) return null;
+  const yt = parseYoutube(url);
+  if (yt) {
+    const shorts = yt.shorts || !!opts.shorts;
+    return shorts
+      ? { platform: "youtube", url: `https://www.youtube.com/shorts/${yt.id}`, label: "쇼츠 보기" }
+      : { platform: "youtube", url: `https://www.youtube.com/watch?v=${yt.id}`, label: "유튜브 보기" };
+  }
+  let u: URL;
+  try {
+    u = new URL(url.trim());
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+  const host = u.hostname.toLowerCase().replace(/^(www\.|m\.)/, "");
+  const parts = u.pathname.split("/").filter(Boolean);
+  if (host === "instagram.com") {
+    // /reel/코드 · /p/코드 · /tv/코드, 공유 주소의 /아이디/reel/코드
+    const i = parts.findIndex((p) => ["reel", "reels", "p", "tv"].includes(p));
+    const code = i >= 0 ? parts[i + 1] : null;
+    if (!code || !/^[A-Za-z0-9_-]{5,40}$/.test(code)) return null;
+    return parts[i] === "p"
+      ? { platform: "instagram", url: `https://www.instagram.com/p/${code}/`, label: "게시물 보기" }
+      : { platform: "instagram", url: `https://www.instagram.com/reel/${code}/`, label: "릴스 보기" };
+  }
+  if (host === "tiktok.com") {
+    // /@아이디/video/번호 · /video/번호 · 줄인 주소 /t/코드
+    const i = parts.indexOf("video");
+    const id = i >= 0 ? parts[i + 1] : null;
+    if (id && /^\d{8,25}$/.test(id)) {
+      const user = i > 0 && parts[i - 1].startsWith("@") ? parts[i - 1] : "@";
+      return { platform: "tiktok", url: `https://www.tiktok.com/${encodeURI(user)}/video/${id}`, label: "틱톡 보기" };
+    }
+    if (parts[0] === "t" && parts[1] && /^[A-Za-z0-9]{5,20}$/.test(parts[1])) {
+      return { platform: "tiktok", url: `https://www.tiktok.com/t/${parts[1]}/`, label: "틱톡 보기" };
+    }
+    return null;
+  }
+  if ((host === "vm.tiktok.com" || host === "vt.tiktok.com") && parts[0] && /^[A-Za-z0-9]{5,20}$/.test(parts[0])) {
+    return { platform: "tiktok", url: `https://${host}/${parts[0]}/`, label: "틱톡 보기" };
+  }
+  return null;
+}
+
 export const PAGE_STATUS_LABEL: Record<MoaPageStatus, string> = {
   DRAFT: "비공개",
   PUBLISHED: "공개 중",
@@ -125,6 +186,9 @@ export const blockDataSchema = z
     layout: z.enum(["list", "grid"]).optional(),
     // 상품 카드 · 링크 버튼 문구 (비우면 기본값)
     buttonLabel: z.string().trim().max(20).optional(),
+    // PRODUCT 영상 링크 (0068). videoAuto는 콘텐츠 연동이 게시 주소로 채운 값 — 사람이 넣은 링크는 자동으로 덮지 않는다
+    videoUrl: z.string().trim().max(500).optional(),
+    videoAuto: z.boolean().optional(),
   })
   .catchall(z.unknown());
 export type BlockData = z.infer<typeof blockDataSchema>;

@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { AtSign, BookOpen, Globe, Mail, MessageCircle, Music2, Phone, Play, Store } from "lucide-react";
 import { formatPrice, visibleBlocks, type VisibleBlock } from "@/lib/moa/status";
 import { FONT_STACK, radiusPx, themeColors } from "@/lib/moa/theme";
-import { linkStyleOf, parseYoutube, SOCIAL_LABEL, STICKER_COLOR, type MoaPageView, type SocialType, type Sticker } from "@/lib/moa/types";
+import { linkStyleOf, parseVideoLink, parseYoutube, SOCIAL_LABEL, STICKER_COLOR, type MoaPageView, type SocialType, type Sticker } from "@/lib/moa/types";
 
 // 모아링크 공개 페이지 본문. 공개 주소(app/m/[slug])와 편집 화면 미리보기가 같이 쓴다.
 // 훅을 쓰지 않는 컴포넌트라 서버 · 클라이언트 어디서나 그린다. 방문 · 노출 · 클릭 기록은 MoaTracker가 따로 붙인다.
@@ -337,6 +337,24 @@ function Avatar({ page, className, imgClassName = "" }: { page: MoaPageView; cla
   );
 }
 
+// 상품 카드 아래 영상 보기 줄 (0068). 누른 수는 같은 블록의 영상 클릭으로 따로 집계한다(/r/블록?v=1).
+// 노출은 카드 쪽(data-moa-block)에서 한 번만 센다.
+function VideoBar({ href, label, compact }: { href: string | undefined; label: string; compact: boolean }) {
+  const inner = (
+    <>
+      <Play className="size-3.5 fill-current" aria-hidden />
+      {compact ? label.replace(" 보기", "") : label}
+    </>
+  );
+  const cls = "flex items-center justify-center gap-1.5 border-t border-[var(--moa-line)] py-2 text-xs font-semibold";
+  if (!href) return <span className={cls}>{inner}</span>;
+  return (
+    <a href={href} data-moa-click className={`${cls} transition-colors active:bg-[var(--moa-line)]`}>
+      {inner}
+    </a>
+  );
+}
+
 function Tap({ id, href, className, children }: { id: string; href: string | undefined; className: string; children: ReactNode }) {
   if (!href) {
     return (
@@ -407,7 +425,7 @@ function ProductCard(props: { b: VisibleBlock; href: string | undefined; buttonC
     title: "",
     subtitle: b.sale.kind === "hidden" ? "" : "품절 대신 이 상품은 어때요",
     imageUrl: null,
-    data: { ...b.data, stickers: undefined },
+    data: { ...b.data, stickers: undefined, videoUrl: undefined },
     product: b.alt.product,
     sale: { kind: "normal" },
     showAlt: false,
@@ -438,10 +456,24 @@ function ProductCardInner({
   const image = b.imageUrl || b.product?.imageUrl;
   const price = formatPrice(b.product?.price ?? null);
   const button = b.sale.kind === "gray" ? b.sale.label : b.data.buttonLabel || "구매하기";
+  // 영상 링크(0068) — 판매 중인 카드만. 카드 아래 따로 누르는 줄로 붙인다(카드 링크 안에 링크를 넣을 수 없어서).
+  const video = gray ? null : parseVideoLink(b.data.videoUrl);
+  const frame = "overflow-hidden rounded-[var(--moa-card-r)] border border-[var(--moa-line)] bg-[var(--moa-card)]";
+  const withVideo = (card: ReactNode) =>
+    video ? (
+      <div className={`flex flex-col ${frame}`}>
+        {card}
+        <VideoBar href={href ? `${href}${href.includes("?") ? "&" : "?"}v=1` : undefined} label={video.label} compact={layout === "grid"} />
+      </div>
+    ) : (
+      card
+    );
+  // 영상 줄이 붙으면 테두리 · 모서리는 바깥 틀이 맡는다
+  const cardFrame = video ? "" : frame;
 
   if (layout === "grid") {
-    return (
-      <Tap id={b.id} href={gray ? undefined : href} className="relative flex flex-col overflow-hidden rounded-[var(--moa-card-r)] border border-[var(--moa-line)] bg-[var(--moa-card)]">
+    return withVideo(
+      <Tap id={b.id} href={gray ? undefined : href} className={`relative flex flex-1 flex-col ${cardFrame || "overflow-hidden"}`}>
         <div className="relative aspect-square bg-[var(--moa-line)]">
           {image ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -456,13 +488,13 @@ function ProductCardInner({
           <p className="line-clamp-2 text-sm font-semibold">{name}</p>
           {price && <p className="text-sm font-bold tabular-nums">{price}</p>}
         </div>
-      </Tap>
+      </Tap>,
     );
   }
 
-  return (
+  return withVideo(
     // 360px 미만(아이폰 SE 등)에서는 사진 · 간격 · 버튼 여백을 줄여 상품 이름 자리를 넓힌다
-    <Tap id={b.id} href={gray ? undefined : href} className="relative flex items-center gap-2.5 rounded-[var(--moa-card-r)] border border-[var(--moa-line)] bg-[var(--moa-card)] p-2.5 min-[360px]:gap-3">
+    <Tap id={b.id} href={gray ? undefined : href} className={`relative flex items-center gap-2.5 p-2.5 min-[360px]:gap-3 ${cardFrame}`}>
       <div className="relative size-16 shrink-0 overflow-hidden rounded-[calc(var(--moa-card-r)*0.6)] bg-[var(--moa-line)] min-[360px]:size-20">
         {image ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -482,6 +514,6 @@ function ProductCardInner({
       >
         {button}
       </span>
-    </Tap>
+    </Tap>,
   );
 }

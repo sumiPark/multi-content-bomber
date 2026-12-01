@@ -9,7 +9,7 @@ import { PAGE_RESTORE_FIELDS, recordHistory, type Snapshot } from "@/lib/moa/his
 import { checkLinksOfPage } from "@/lib/moa/link-check";
 import { isShopCode, refreshProductStatuses, type ProductRef } from "@/lib/moa/stock";
 import { DEFAULT_THEME, themeSchema } from "@/lib/moa/theme";
-import { BLOCK_KIND_LABEL, blockDataSchema, groupable, parseYoutube, socialItemSchema, STICKER_KINDS, type MoaBlockKind } from "@/lib/moa/types";
+import { BLOCK_KIND_LABEL, blockDataSchema, groupable, parseVideoLink, parseYoutube, socialItemSchema, STICKER_KINDS, type MoaBlockKind } from "@/lib/moa/types";
 import { parseProductUrl } from "@/lib/products/landing-check";
 import { fetchLandingProduct, ShopApiError } from "@/lib/products/shop-api";
 import { SHOPS, SHOP_CODES, type ShopCode } from "@/lib/products/shops";
@@ -344,6 +344,13 @@ function blockColumns(kind: MoaBlockKind, f: z.output<typeof blockFieldsSchema>)
     case "PRODUCT":
       if (!f.shop || !f.productId) return { error: "상품을 골라 주세요." };
       if (f.altShop === f.shop && f.altProductId === f.productId) return { error: "대체 상품은 원래 상품과 달라야 해요." };
+      if (f.data.videoUrl) {
+        const video = parseVideoLink(f.data.videoUrl);
+        if (!video) return { error: "영상 링크는 유튜브 · 인스타그램 · 틱톡 게시물 주소만 넣을 수 있어요." };
+        data = { ...f.data, videoUrl: video.url };
+      } else {
+        data = { ...f.data, videoUrl: undefined, videoAuto: undefined };
+      }
       break;
     case "LINK":
       if (!url) return { error: "링크 주소를 넣어 주세요." };

@@ -24,7 +24,7 @@ export function MoaStats({ pageId, stats }: { pageId: string; stats: MoaStatsVie
   const blockRows = stats.blockMeta
     .filter((m) => m.kind !== "HEADING")
     .map((m) => {
-      const s = stats.blocks.find((b) => b.blockId === m.id) ?? { impressions: 0, clicks: 0, clickVisits: 0 };
+      const s = stats.blocks.find((b) => b.blockId === m.id) ?? { impressions: 0, clicks: 0, clickVisits: 0, videoClicks: 0 };
       return { ...m, ...s, ctr: rate(s.clickVisits, s.impressions) };
     })
     // 지운 블록은 기간 안 기록이 있을 때만
@@ -89,7 +89,7 @@ export function MoaStats({ pageId, stats }: { pageId: string; stats: MoaStatsVie
 
       <section className="overflow-x-auto rounded-lg border bg-card">
         <h2 className="px-4 pt-4 text-sm font-semibold">블록별 성과</h2>
-        <p className="px-4 pt-1 text-xs text-muted-foreground">클릭률 = 누른 방문 ÷ 화면에 보인 방문. 같은 방문에서 여러 번 누른 것은 클릭 수에만 더해요.</p>
+        <p className="px-4 pt-1 text-xs text-muted-foreground">클릭률 = 누른 방문 ÷ 화면에 보인 방문. 같은 방문에서 여러 번 누른 것은 클릭 수에만 더해요. 상품 카드의 클릭에는 영상 보기를 누른 수가 포함되고, 그 수는 아래에 따로 보여요.</p>
         <table className="mt-3 w-full min-w-[640px] text-sm">
           <thead className="bg-surface-2 text-left text-xs text-muted-foreground">
             <tr>
@@ -121,7 +121,10 @@ export function MoaStats({ pageId, stats }: { pageId: string; stats: MoaStatsVie
                 </td>
                 <td className="px-3.5 text-xs text-muted-foreground">{r.inAutoSection ? "최근 소개한 상품" : BLOCK_KIND_LABEL[r.kind]}</td>
                 <td className="px-3.5 text-right tabular-nums">{r.impressions.toLocaleString("ko-KR")}</td>
-                <td className="px-3.5 text-right tabular-nums">{r.clicks.toLocaleString("ko-KR")}</td>
+                <td className="px-3.5 text-right tabular-nums">
+                  {r.clicks.toLocaleString("ko-KR")}
+                  {r.videoClicks > 0 && <span className="block text-xs text-muted-foreground">영상 {r.videoClicks.toLocaleString("ko-KR")}</span>}
+                </td>
                 <td className="px-3.5 text-right tabular-nums">{r.clickVisits.toLocaleString("ko-KR")}</td>
                 <td className="px-3.5 text-right font-semibold tabular-nums">{formatRate(r.ctr)}</td>
               </tr>

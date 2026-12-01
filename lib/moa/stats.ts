@@ -25,6 +25,8 @@ export interface BlockTotals {
   impressions: number;
   clicks: number;
   clickVisits: number;
+  /** 그중 상품 카드 영상 링크를 누른 횟수 (0068) */
+  videoClicks: number;
 }
 
 export const EMPTY_TOTALS: PageTotals = { views: 0, visits: 0, clicks: 0, clickVisits: 0 };
@@ -78,7 +80,7 @@ export async function pageDetailStats(service: Service, pageId: string, fromDay:
       .gte("day", fromDay),
     service
       .from("moa_daily_block_stats")
-      .select("block_id, impressions, clicks, click_visits")
+      .select("block_id, impressions, clicks, click_visits, video_clicks")
       .eq("page_id", pageId)
       .gte("day", fromDay),
   ]);
@@ -109,10 +111,11 @@ export async function pageDetailStats(service: Service, pageId: string, fromDay:
 
   const byBlock = new Map<string, BlockTotals>();
   for (const r of blockRows ?? []) {
-    const b = byBlock.get(r.block_id) ?? { blockId: r.block_id, impressions: 0, clicks: 0, clickVisits: 0 };
+    const b = byBlock.get(r.block_id) ?? { blockId: r.block_id, impressions: 0, clicks: 0, clickVisits: 0, videoClicks: 0 };
     b.impressions += r.impressions;
     b.clicks += r.clicks;
     b.clickVisits += r.click_visits;
+    b.videoClicks += r.video_clicks;
     byBlock.set(r.block_id, b);
   }
 

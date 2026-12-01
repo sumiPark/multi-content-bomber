@@ -19,6 +19,7 @@ import {
   LINK_STYLE_LABEL,
   LINK_STYLES,
   linkStyleOf,
+  parseVideoLink,
   parseYoutube,
   SOCIAL_LABEL,
   SOCIAL_TYPES,
@@ -98,6 +99,7 @@ export function BlockForm({
   const [startsAt, setStartsAt] = useState(toLocalInput(edit?.startsAt ?? null));
   const [endsAt, setEndsAt] = useState(toLocalInput(edit?.endsAt ?? null));
   const [buttonLabel, setButtonLabel] = useState(edit?.data.buttonLabel ?? "");
+  const [videoUrl, setVideoUrl] = useState(edit?.data.videoUrl ?? "");
   const [layout, setLayout] = useState<"list" | "grid">(edit?.data.layout ?? "list");
   const [linkStyle, setLinkStyle] = useState<LinkStyle>(edit ? linkStyleOf(edit) : "simple");
   const [groupId, setGroupId] = useState<string>((edit ? edit.groupId : target.mode === "add" ? target.groupId : null) ?? "");
@@ -143,6 +145,10 @@ export function BlockForm({
       data: {
         ...(edit?.data ?? {}),
         ...(kind === "PRODUCT" || kind === "LINK" ? { buttonLabel: buttonLabel || undefined } : {}),
+        // 콘텐츠 연동이 채운 링크를 그대로 두면 자동 표시를 남기고, 사람이 바꾸면 사람 값으로 본다
+        ...(kind === "PRODUCT"
+          ? { videoUrl: videoUrl.trim() || undefined, videoAuto: videoUrl.trim() && videoUrl.trim() === edit?.data.videoUrl ? edit?.data.videoAuto : undefined }
+          : {}),
         ...(kind === "LINK" ? { style: linkStyle } : {}),
         ...(kind === "GROUP" ? { showTitle } : {}),
         ...(kind === "DIVIDER" ? { line } : {}),
@@ -162,6 +168,10 @@ export function BlockForm({
       }
       if (kind === "PRODUCT" && useAlt && !alt) {
         setError("대체 상품을 골라 주세요. 쓰지 않으려면 체크를 풀어 주세요.");
+        return;
+      }
+      if (kind === "PRODUCT" && videoUrl.trim() && !parseVideoLink(videoUrl)) {
+        setError("영상 링크는 유튜브 · 인스타그램 · 틱톡 게시물 주소만 넣을 수 있어요.");
         return;
       }
       const canGroup = groupable(kind) && !inAuto;
@@ -255,6 +265,18 @@ export function BlockForm({
           <Field label="보일 이름 (비우면 몰 상품 이름)" value={title} onChange={setTitle} />
           <Field label="한 줄 소개 (선택)" value={subtitle} onChange={setSubtitle} placeholder="예시: 릴스에서 소개한 그 상품" />
           <Field label="버튼 문구 (비우면 “구매하기”)" value={buttonLabel} onChange={setButtonLabel} />
+          <div className="space-y-1">
+            <Field label="영상 링크 (선택)" value={videoUrl} onChange={setVideoUrl} placeholder="릴스 · 쇼츠 · 틱톡 주소" />
+            {videoUrl.trim() && !parseVideoLink(videoUrl) ? (
+              <p className="text-xs text-risk">유튜브 · 인스타그램 · 틱톡 게시물 주소가 아니에요.</p>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {edit?.data.videoAuto && videoUrl === edit.data.videoUrl
+                  ? "콘텐츠 생성으로 올린 게시물 주소가 자동으로 들어갔어요. 바꾸면 이후 게시가 덮지 않아요."
+                  : "넣으면 카드 아래에 영상 보기 버튼이 생겨요. 콘텐츠 생성으로 올린 상품은 게시 주소가 자동으로 들어가요."}
+              </p>
+            )}
+          </div>
         </>
       )}
 
