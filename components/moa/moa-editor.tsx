@@ -76,6 +76,7 @@ export function MoaEditor({
   const [pending, start] = useTransition();
   const [draftTheme, setDraftTheme] = useState<MoaTheme | null>(null);
   const [confirmPause, setConfirmPause] = useState(false);
+  const [confirmPublish, setConfirmPublish] = useState(false);
   // 미리보기 기준 시각 (공개 기간 판정)
   const [now] = useState(() => Date.now());
 
@@ -87,6 +88,7 @@ export function MoaEditor({
       if (!res.ok) return toast(res.error, "risk");
       toast(status === "PUBLISHED" ? "페이지를 공개했어요." : "페이지를 일시 중지했어요.");
       setConfirmPause(false);
+      setConfirmPublish(false);
     });
   };
 
@@ -157,7 +159,7 @@ export function MoaEditor({
                 <Pause /> 일시 중지
               </Button>
             ) : (
-              <Button onClick={() => changeStatus("PUBLISHED")} disabled={pending}>
+              <Button onClick={() => setConfirmPublish(true)} disabled={pending}>
                 <Play /> {page.status === "PAUSED" ? "다시 공개하기" : "공개하기"}
               </Button>
             )}
@@ -168,6 +170,7 @@ export function MoaEditor({
       {page.status === "DRAFT" && (
         <p className="rounded-lg bg-brand-soft px-4 py-3 text-sm text-ink-2">
           아직 비공개예요. 블록과 디자인을 정리한 뒤 “공개하기”를 누르면 moa.cuma.co.kr/{page.slug}에서 열리고 방문 · 클릭이 집계돼요.
+          공개한 날 {accountName ? `${accountName} 계정` : "이 계정"} 프로필 링크도 이 주소로 바꿔 주세요.
         </p>
       )}
 
@@ -238,6 +241,22 @@ export function MoaEditor({
         <p className="text-sm text-ink-2">
           방문자에게는 “페이지를 잠시 정리하고 있어요” 안내만 보여요. 프로필에 이 주소가 걸려 있다면 그동안 상품 링크를 누를 수 없어요.
         </p>
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={confirmPublish}
+        title={page.status === "PAUSED" ? "페이지를 다시 공개할까요?" : "페이지를 공개할까요?"}
+        confirmLabel={page.status === "PAUSED" ? "다시 공개하기" : "공개하기"}
+        pending={pending}
+        onConfirm={() => changeStatus("PUBLISHED")}
+        onClose={() => setConfirmPublish(false)}
+      >
+        <div className="space-y-2 text-sm text-ink-2">
+          <p>moa.cuma.co.kr/{page.slug}에서 누구나 열 수 있어요.</p>
+          <p>
+            공개하면 이 계정 댓글 자동화가 첫 댓글 · 답글에 “프로필 링크에서 #번호 검색하면 바로 찾을 수 있어요.” 줄을 붙여요.
+            {accountName ? ` ${accountName} 계정` : " 이 계정"} 프로필 링크가 아직 다른 주소면 손님이 번호를 찾을 수 없으니, 지금 프로필 링크도 이 주소로 바꿔 주세요.
+          </p>
+        </div>
       </ConfirmDialog>
     </main>
   );

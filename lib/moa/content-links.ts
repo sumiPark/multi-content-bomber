@@ -13,7 +13,8 @@ import { parseVideoLink } from "./types";
 //   영상 링크  게시가 끝나면 그 게시 주소를 카드 영상 링크(data.videoUrl)로 채운다(0068, attachVideos)
 //
 // 부르는 곳: 마법사 완료(NOW, 서버 액션) · 발행 성공 직후(lib/post-publish.ts, 발행 워커) · 3분 점검(/api/cron/moa-stock).
-// 발행 워커에서 공개한 카드는 공개 페이지 캐시(5분)가 지나면 보인다. 여기서는 발행 결과를 절대 바꾸지 않는다.
+// 발행 워커에서 공개한 카드는 DB가 앱을 불러 공개 페이지 캐시를 바로 비운다(0072, 실패하면 5분 뒤 보인다).
+// 여기서는 발행 결과를 절대 바꾸지 않는다.
 
 type Service = ReturnType<typeof createServiceClient>;
 export type LinkRow = Database["public"]["Tables"]["moa_content_links"]["Row"];
@@ -167,8 +168,16 @@ export async function revealForPublishedJob(service: Service, publishJobId: stri
     .eq("social_account_id", job.social_account_id)
     .eq("status", "DONE")
     .is("video_checked_at", null);
-  if (done?.length) await attachVideos(service, done);
+  const filled = done?.length ? await attachVideos(service, done) : 0;
+  // 워커는 공개 페이지 캐시를 직접 비울 수 없다 — DB가 앱을 불러 비운다(0072). 첫 댓글의 "#N 검색"이 바로 찾히게.
+  if (applied > 0 || filled > 0) await requestCacheRefresh(service);
   return applied;
+}
+
+/** 공개 페이지 캐시(5분)를 바로 비워 달라고 요청한다 (0072). 실패해도 5분 뒤에는 보이므로 기록만 남긴다. */
+async function requestCacheRefresh(service: Service): Promise<void> {
+  const { error } = await service.rpc("request_moa_cache_refresh");
+  if (error) console.error("[moa] 공개 페이지 캐시 새로 고침 요청 실패 — 5분 안에 반영:", error.message);
 }
 
 type VideoLinkRow = Pick<LinkRow, "id" | "content_id" | "social_account_id" | "block_id" | "created_at">;
