@@ -1,3 +1,4 @@
+import Form from "next/form";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Package, SlidersHorizontal } from "lucide-react";
@@ -68,17 +69,12 @@ interface Search {
   page?: string;
 }
 
-export default async function ProductsPage({ searchParams }: { searchParams: Promise<Search> }) {
-  const sp = await searchParams;
-  const user = await getSessionUser();
-  if (!user) redirect("/login");
-  const profile = await getCurrentProfile();
-  if (!profile?.organization_id) redirect("/onboarding");
-  const canManage = profile.role === "ADMIN" || profile.role === "MANAGER";
+// 기본 보기는 판매 중 — 분석 대상이 판매 중 상품뿐이라.
+const stockOf = (sp: Search) => sp.stock ?? "available";
+const pageOf = (sp: Search) => Math.max(1, Number(sp.page ?? 1) || 1);
 
-  const supabase = await getServerSupabase();
-
-  // 상단 집계 — 몰당 수백 개라 상태 컬럼만 전부 읽어 센다.
+/** 상단 집계 — 몰당 수백 개라 상태 컬럼만 전부 읽어 센다. */
+async function loadStats(supabase: Supabase) {
   const stats: { shop_code: string; kind: string | null; analysis_state: string; stock_status: string }[] = [];
   for (let from = 0; ; from += 1000) {
     const { data } = await supabase
@@ -89,24 +85,13 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
     stats.push(...(data ?? []));
     if (!data || data.length < 1000) break;
   }
-  const count = (f: (r: (typeof stats)[number]) => boolean) => stats.filter(f).length;
-  const runStatus = await loadRunStatus(supabase);
-  // 분석 대상 = 판매 중 + 분석하는 종류
-  const target = stats.filter((r) => r.stock_status === "available" && r.analysis_state !== "skipped");
-  const progress = {
-    total: target.length,
-    done: target.filter((r) => ["ready", "review", "insufficient"].includes(r.analysis_state)).length,
-    // 분석 전 = 수집만 한 상품(쓰려고 고를 때 분석, 0057) · queued = 다시 분석 · 직접 고르기로 분석을 요청한 상품
-    pending: target.filter((r) => r.analysis_state === "pending").length,
-    queued: target.filter((r) => r.analysis_state === "queued").length,
-    analyzing: target.filter((r) => r.analysis_state === "analyzing").length,
-    failed: target.filter((r) => r.analysis_state === "failed").length,
-  };
+  return stats;
+}
 
-  // 목록
-  // 기본 보기는 판매 중 — 분석 대상이 판매 중 상품뿐이라.
-  const stock = sp.stock ?? "available";
-  const page = Math.max(1, Number(sp.page ?? 1));
+/** 목록 한 쪽 + 조건에 맞는 전체 개수. */
+function listQuery(supabase: Supabase, sp: Search) {
+  const stock = stockOf(sp);
+  const page = pageOf(sp);
   let query = supabase
     .from("products")
     .select(
@@ -120,7 +105,41 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
   if (sp.state) query = query.eq("analysis_state", sp.state);
   if (stock !== "all") query = query.eq("stock_status", stock);
   if (sp.q?.trim()) query = query.ilike("name", `%${sp.q.trim()}%`);
-  const { data: rows, count: total } = await query;
+  return query;
+}
+
+export default async function ProductsPage({ searchParams }: { searchParams: Promise<Search> }) {
+  const sp = await searchParams;
+  const user = await getSessionUser();
+  if (!user) redirect("/login");
+  const profile = await getCurrentProfile();
+  if (!profile?.organization_id) redirect("/onboarding");
+  const canManage = profile.role === "ADMIN" || profile.role === "MANAGER";
+
+  const supabase = await getServerSupabase();
+
+  // 상단 집계 · 실행 기록 · 목록은 서로 결과가 필요 없어 한꺼번에 조회한다(2026-12-01 속도 개선 —
+  // 예전엔 집계 → 실행 기록 → 목록을 차례로 기다렸다).
+  const [stats, runStatus, { data: rows, count: total }] = await Promise.all([
+    loadStats(supabase),
+    loadRunStatus(supabase),
+    listQuery(supabase, sp),
+  ]);
+  const count = (f: (r: (typeof stats)[number]) => boolean) => stats.filter(f).length;
+  // 분석 대상 = 판매 중 + 분석하는 종류
+  const target = stats.filter((r) => r.stock_status === "available" && r.analysis_state !== "skipped");
+  const progress = {
+    total: target.length,
+    done: target.filter((r) => ["ready", "review", "insufficient"].includes(r.analysis_state)).length,
+    // 분석 전 = 수집만 한 상품(쓰려고 고를 때 분석, 0057) · queued = 다시 분석 · 직접 고르기로 분석을 요청한 상품
+    pending: target.filter((r) => r.analysis_state === "pending").length,
+    queued: target.filter((r) => r.analysis_state === "queued").length,
+    analyzing: target.filter((r) => r.analysis_state === "analyzing").length,
+    failed: target.filter((r) => r.analysis_state === "failed").length,
+  };
+
+  const stock = stockOf(sp);
+  const page = pageOf(sp);
 
   const hrefWith = (patch: Partial<Search>) => {
     const next = new URLSearchParams();
@@ -205,8 +224,10 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
             })}
           </section>
 
-          {/* 필터 — 서버 렌더 GET 폼 */}
-          <form className="flex flex-wrap items-end gap-2 text-xs" action="/products">
+          {/* 필터 — next/form: 주소(검색 조건)만 바꿔 화면 안에서 이동한다. 예전 일반 form은 적용할 때마다
+              페이지 전체(스크립트 · 레이아웃 포함)를 새로 받았다(2026-12-01). 입력칸의 key는 초기화 · 몰 카드로
+              조건이 바뀌면 칸을 새 값으로 다시 그리려고 둔다. */}
+          <Form className="flex flex-wrap items-end gap-2 text-xs" action="/products">
             {sp.shop && <input type="hidden" name="shop" value={sp.shop} />}
             <Select name="kind" label="종류" value={sp.kind} options={Object.entries(KIND_LABEL)} />
             <Select name="state" label="분석" value={sp.state} options={Object.entries(ANALYSIS_LABEL)} />
@@ -220,6 +241,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
             <label className="flex flex-col gap-1">
               <span className="text-muted-foreground">상품명</span>
               <input
+                key={sp.q ?? ""}
                 name="q"
                 defaultValue={sp.q}
                 className="h-8 w-48 rounded-md border bg-card px-2"
@@ -232,7 +254,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                 초기화
               </Link>
             )}
-          </form>
+          </Form>
 
           {/* 목록 */}
           <section className="overflow-hidden rounded-lg border bg-card">
@@ -322,7 +344,7 @@ function Select({
   return (
     <label className="flex flex-col gap-1">
       <span className="text-muted-foreground">{label}</span>
-      <select name={name} defaultValue={value ?? ""} className="h-8 rounded-md border bg-card px-2">
+      <select key={value ?? ""} name={name} defaultValue={value ?? ""} className="h-8 rounded-md border bg-card px-2">
         {!noAll && <option value="">전체</option>}
         {options.map(([v, l]) => (
           <option key={v} value={v}>

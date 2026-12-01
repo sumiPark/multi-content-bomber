@@ -79,17 +79,33 @@ export interface BenchmarkData {
 }
 
 export async function loadBenchmark(supabase: Supabase, socialAccountId: string, now: number): Promise<BenchmarkData> {
-  const { data: links } = await supabase
-    .from("benchmark_links")
-    .select("id, group_type, reason, source, benchmark_account_id, benchmark_accounts(id, username, display_name, biography, status, error, followers_count, median_views, reels_30d, last_post_at, last_collected_at)")
-    .eq("social_account_id", socialAccountId)
-    .order("created_at", { ascending: true });
-
-  const { data: ownRow } = await supabase
-    .from("benchmark_accounts")
-    .select("id, username, followers_count, median_views")
-    .eq("own_account_id", socialAccountId)
-    .maybeSingle();
+  // 비교 목록 · 우리 계정 · 광고 문구 규칙 · 마지막 분석은 서로 무관해 함께 조회한다(2026-12-01 속도 개선).
+  // 게시물만 앞의 두 결과(계정 id)가 필요해 그 뒤에 읽는다.
+  const [{ data: links }, { data: ownRow }, { data: ruleRows }, { data: analysis }] = await Promise.all([
+    supabase
+      .from("benchmark_links")
+      .select("id, group_type, reason, source, benchmark_account_id, benchmark_accounts(id, username, display_name, biography, status, error, followers_count, median_views, reels_30d, last_post_at, last_collected_at)")
+      .eq("social_account_id", socialAccountId)
+      .order("created_at", { ascending: true }),
+    supabase
+      .from("benchmark_accounts")
+      .select("id, username, followers_count, median_views")
+      .eq("own_account_id", socialAccountId)
+      .maybeSingle(),
+    // 광고 문구 규칙 — 다른 계정의 상품 종류는 모르므로 모든 규칙을 본다
+    supabase
+      .from("content_rules")
+      .select("id, rule_type, phrase, match_type, reason, suggestion")
+      .eq("active", true)
+      .eq("rule_type", "BANNED"),
+    supabase
+      .from("benchmark_analyses")
+      .select("created_at, stats, summary")
+      .eq("social_account_id", socialAccountId)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ]);
 
   const accountIds = (links ?? []).map((l) => l.benchmark_account_id);
   const allIds = ownRow ? [...accountIds, ownRow.id] : accountIds;
@@ -140,12 +156,6 @@ export async function loadBenchmark(supabase: Supabase, socialAccountId: string,
     }];
   });
 
-  // 광고 문구 규칙 — 다른 계정의 상품 종류는 모르므로 모든 규칙을 본다
-  const { data: ruleRows } = await supabase
-    .from("content_rules")
-    .select("id, rule_type, phrase, match_type, reason, suggestion")
-    .eq("active", true)
-    .eq("rule_type", "BANNED");
   const rules: ContentRule[] = (ruleRows ?? []).map((r) => ({
     id: r.id,
     scope: "ALL",
@@ -192,14 +202,6 @@ export async function loadBenchmark(supabase: Supabase, socialAccountId: string,
         styleSource: p.style_source as StyleSource | null,
       };
     });
-
-  const { data: analysis } = await supabase
-    .from("benchmark_analyses")
-    .select("created_at, stats, summary")
-    .eq("social_account_id", socialAccountId)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
 
   return {
     insight: analysis ? { createdAt: analysis.created_at, stats: analysis.stats as unknown as StyleStats, summary: analysis.summary as unknown as InsightSummary } : null,

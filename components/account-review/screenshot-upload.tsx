@@ -1,7 +1,6 @@
 "use client";
 
 import { useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { AlertTriangle, ImageUp, PencilLine } from "lucide-react";
 import { readProfileScreenshotAction, saveProfileFactsAction } from "@/app/(dashboard)/analytics/profile-actions";
 import { Button } from "@/components/ui/button";
@@ -38,7 +37,6 @@ async function shrink(file: File): Promise<Blob> {
 }
 
 export function ScreenshotUpload({ accountId, current }: { accountId: string; current: ProfileManualInput }) {
-  const router = useRouter();
   const fileRef = useRef<HTMLInputElement>(null);
   const [isPending, startTransition] = useTransition();
   const [phase, setPhase] = useState<"idle" | "reading" | "confirm">("idle");
@@ -120,7 +118,6 @@ export function ScreenshotUpload({ accountId, current }: { accountId: string; cu
         setPhase("idle");
         setNotes([]);
         setMessage({ ok: true, text: "저장했어요. 1~2분 뒤 새로고침하면 새 점수가 보여요." });
-        router.refresh();
       } else {
         setMessage({ ok: false, text: r.error });
       }

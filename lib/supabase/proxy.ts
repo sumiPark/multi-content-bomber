@@ -28,7 +28,9 @@ export async function updateSession(request: NextRequest) {
 
   // Touch the session so refresh tokens get rotated; do not put logic between
   // createServerClient and getUser — that breaks SSR session sync.
-  await supabase.auth.getUser();
+  // getClaims: 토큰이 끝났으면 갱신(쿠키 다시 씀)하고, 서명은 공개 키로 여기서 확인한다.
+  // 예전 getUser는 모든 요청(화면 이동 · 액션 · 새로고침)마다 Auth 서버에 한 번 더 물었다(2026-12-01).
+  await supabase.auth.getClaims();
 
   return supabaseResponse;
 }

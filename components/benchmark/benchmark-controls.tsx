@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
 import { addBenchmarkAction, removeBenchmarkAction } from "@/app/(dashboard)/analytics/benchmark-actions";
 import { Button } from "@/components/ui/button";
@@ -14,7 +13,6 @@ import { Segmented } from "@/components/ui/segmented";
 type Group = "SAME" | "ADJACENT" | "LARGE";
 
 export function AddBenchmarkForm({ socialAccountId }: { socialAccountId: string }) {
-  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [username, setUsername] = useState("");
   const [group, setGroup] = useState<Group>("SAME");
@@ -29,7 +27,6 @@ export function AddBenchmarkForm({ socialAccountId }: { socialAccountId: string 
         setUsername("");
         setReason("");
         setMessage({ ok: true, text: "추가했어요. 1~2분 뒤 새로고침하면 숫자가 보여요. 개인 계정은 조회되지 않아요." });
-        router.refresh();
       } else {
         setMessage({ ok: false, text: r.error });
       }
@@ -77,7 +74,6 @@ export function AddBenchmarkForm({ socialAccountId }: { socialAccountId: string 
 }
 
 export function RemoveBenchmarkButton({ linkId, username }: { linkId: string; username: string }) {
-  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -100,8 +96,7 @@ export function RemoveBenchmarkButton({ linkId, username }: { linkId: string; us
         onClick={() =>
           startTransition(async () => {
             const r = await removeBenchmarkAction({ linkId });
-            if (r.ok) router.refresh();
-            else setError(r.error);
+            if (!r.ok) setError(r.error);
           })
         }
       >

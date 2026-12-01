@@ -32,18 +32,9 @@ export default async function Page({ searchParams }: AccountsPageProps) {
     token_expires_at: string | null;
     created_at: string;
     group_id: string | null;
-  };
-
-  // 연결 해제(0016)한 계정만 숨긴다. 토큰 만료(is_active=false)는 "비활성"으로 계속
-  // 보여야 재연결할 수 있다. 해제된 계정의 발행 이력은 배포 관리에 남는다.
-  const { data: accounts } = (await supabase
-    .from("social_accounts")
-    .select(
-      "id, platform, display_name, is_active, token_expires_at, created_at, group_id",
-    )
-    .is("disconnected_at", null)
-    .order("created_at", { ascending: false })) as unknown as {
-    data: AccountRow[] | null;
+    role_focus: string | null;
+    role_note: string | null;
+    granted_scopes: string[] | null;
   };
 
   type GroupRow = {
@@ -65,23 +56,36 @@ export default async function Page({ searchParams }: AccountsPageProps) {
       };
     };
   };
-  const { data: groups } = await untyped
-    .from("account_groups")
-    .select("id, name, description, color, created_at")
-    .order("created_at", { ascending: true });
+  // 연결 해제(0016)한 계정만 숨긴다. 토큰 만료(is_active=false)는 "비활성"으로 계속
+  // 보여야 재연결할 수 있다. 해제된 계정의 발행 이력은 배포 관리에 남는다.
+  // 계정 · 그룹을 함께 읽고, 인스타 역할 칸에 쓸 열도 여기서 같이 읽는다(2026-12-01 속도 개선 —
+  // 예전엔 계정 → 그룹 → 인스타 계정을 다시 읽기를 차례로 기다렸다).
+  const [{ data: accounts }, { data: groups }] = await Promise.all([
+    supabase
+      .from("social_accounts")
+      .select(
+        "id, platform, display_name, is_active, token_expires_at, created_at, group_id, role_focus, role_note, granted_scopes",
+      )
+      .is("disconnected_at", null)
+      .order("created_at", { ascending: false }) as unknown as Promise<{
+      data: AccountRow[] | null;
+    }>,
+    untyped
+      .from("account_groups")
+      .select("id, name, description, color, created_at")
+      .order("created_at", { ascending: true }),
+  ]);
 
   // 인스타 계정 역할 · 성과 권한 (0024). 마지막 수집 행의 도달(reach)이 채워져 있으면
   // 성과 권한이 실제로 통한 것 — 0024 이전 연결이라 동의 목록이 없는 계정의 근거로 쓴다.
-  const instagramIds = (accounts ?? [])
+  // 역할 칸은 연결한 순서(오래된 것부터)로.
+  const roleRows = (accounts ?? [])
     .filter((a) => a.platform === "INSTAGRAM")
-    .map((a) => a.id);
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const instagramIds = roleRows.map((a) => a.id);
   let instagramRoles: InstagramRoleRow[] = [];
   if (instagramIds.length > 0) {
-    const [{ data: roleRows }, { data: dailyRows }] = await Promise.all([
-      supabase
-        .from("social_accounts")
-        .select("id, display_name, role_focus, role_note, granted_scopes")
-        .in("id", instagramIds),
+    const [{ data: dailyRows }] = await Promise.all([
       supabase
         .from("account_daily")
         .select("social_account_id, day, reach")
@@ -95,7 +99,7 @@ export default async function Page({ searchParams }: AccountsPageProps) {
         latestDaily.set(d.social_account_id, d);
       }
     }
-    instagramRoles = (roleRows ?? []).map((r) => ({
+    instagramRoles = roleRows.map((r) => ({
       id: r.id,
       display_name: r.display_name,
       role_focus: (r.role_focus as RoleFocus | null) ?? null,

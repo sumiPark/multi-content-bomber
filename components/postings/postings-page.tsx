@@ -276,7 +276,6 @@ export function PostingsPage({
       if (result.ok) {
         setDetailItem(null);
         setActionMessage({ text: result.notice ?? "콘텐츠를 삭제했어요", ok: true });
-        router.refresh();
       } else {
         setActionMessage({ text: result.error, ok: false });
       }
@@ -456,7 +455,6 @@ export function PostingsPage({
           ok: true,
         });
         setSelected(new Set());
-        router.refresh();
       } else {
         setActionMessage({ text: result.error, ok: false });
       }

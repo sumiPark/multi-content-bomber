@@ -2,7 +2,6 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { ArrowLeft, Copy, ExternalLink, Link2Off, Pause, Play, RefreshCw } from "lucide-react";
 import { recheckPageLinks, refreshPageProducts, setPageStatus } from "@/app/(dashboard)/moa/actions";
 import { Badge } from "@/components/ui/badge";
@@ -74,7 +73,6 @@ export function MoaEditor({
   history: MoaHistoryEntry[] | null;
   campaigns: MoaCampaignsData | null;
 }) {
-  const router = useRouter();
   const [pending, start] = useTransition();
   const [draftTheme, setDraftTheme] = useState<MoaTheme | null>(null);
   const [confirmPause, setConfirmPause] = useState(false);
@@ -89,7 +87,6 @@ export function MoaEditor({
       if (!res.ok) return toast(res.error, "risk");
       toast(status === "PUBLISHED" ? "페이지를 공개했어요." : "페이지를 일시 중지했어요.");
       setConfirmPause(false);
-      router.refresh();
     });
   };
 
@@ -98,7 +95,6 @@ export function MoaEditor({
       const res = await refreshPageProducts({ pageId: page.id });
       if (!res.ok) return toast(res.error, "risk");
       toast(res.failed > 0 ? `상품 ${res.checked}개를 확인했어요. ${res.failed}개는 몰 응답이 없어 마지막 상태를 유지했어요.` : `상품 ${res.checked}개의 판매 상태를 확인했어요.`);
-      router.refresh();
     });
   };
 
@@ -108,7 +104,6 @@ export function MoaEditor({
       const res = await recheckPageLinks({ pageId: page.id });
       if (!res.ok) return toast(res.error, "risk");
       toast(res.broken > 0 ? `링크 ${res.checked}개를 확인했어요. ${res.broken}개가 열리지 않아요.` : `링크 ${res.checked}개를 확인했어요. 모두 열려요.`);
-      router.refresh();
     });
   };
 

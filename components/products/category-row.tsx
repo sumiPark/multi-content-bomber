@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { updateCategoryAction } from "@/app/(dashboard)/products/actions";
 import { KIND_LABEL, type ProductKind, type ShopCode } from "@/lib/products/shops";
@@ -23,7 +22,6 @@ export function CategoryRow({
   depth: number;
   canManage: boolean;
 }) {
-  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
@@ -36,8 +34,7 @@ export function CategoryRow({
         collect: next.collect ?? item.collect,
         kind: next.kind !== undefined ? next.kind : item.kind,
       });
-      if (r.ok) router.refresh();
-      else setError(r.error);
+      if (!r.ok) setError(r.error);
     });
   }
 

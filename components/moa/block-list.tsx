@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
 import { Reorder, useDragControls } from "framer-motion";
 import {
   Clapperboard,
@@ -144,7 +143,6 @@ export function BlockList({
   pendingLinks: MoaPendingLink[];
   blockContent: Record<string, string>;
 }) {
-  const router = useRouter();
   const [pending, start] = useTransition();
   const [form, setForm] = useState<BlockFormTarget | null>(null);
   const [removing, setRemoving] = useState<MoaBlockView | null>(null);
@@ -199,7 +197,6 @@ export function BlockList({
       const res = await fn();
       if (!res.ok) return toast((res as { error: string }).error, "risk");
       toast(typeof done === "string" ? done : done(res as R));
-      router.refresh();
     });
   };
   const withPages = (msg: string) => (res: { pages: number }) => (res.pages > 1 ? `${msg} 공통 블록이라 ${res.pages}개 페이지에 같이 적용했어요.` : msg);

@@ -68,7 +68,10 @@ export function EpisodeAlertsPage({
 
   useEffect(() => {
     if (!live) return;
-    const timer = setInterval(() => router.refresh(), LIVE_REFRESH_MS);
+    // 다른 탭을 보고 있을 때는 건너뛴다(2026-12-01)
+    const timer = setInterval(() => {
+      if (!document.hidden) router.refresh();
+    }, LIVE_REFRESH_MS);
     return () => clearInterval(timer);
   }, [live, router]);
 

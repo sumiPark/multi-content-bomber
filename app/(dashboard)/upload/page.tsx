@@ -80,6 +80,48 @@ async function loadDraft(
   };
 }
 
+type Supabase = Awaited<ReturnType<typeof getServerSupabase>>;
+
+// 모아링크 콘텐츠 연동(0065) — 관리자 · 매니저만. 계정마다 페이지와, 그 페이지에서 꺼 둔 상품 카드.
+async function loadMoaPages(supabase: Supabase): Promise<Record<string, MoaWizardPage>> {
+  const { data: pages } = await supabase.from("moa_pages").select("id, social_account_id, slug, status");
+  const pageIds = (pages ?? []).map((p) => p.id);
+  const { data: offBlocks } = pageIds.length
+    ? await supabase
+        .from("moa_blocks")
+        .select("page_id, shop_code, shop_product_id")
+        .in("page_id", pageIds)
+        .eq("kind", "PRODUCT")
+        .eq("in_auto_section", true)
+        .eq("enabled", false)
+        .is("deleted_at", null)
+    : { data: [] };
+  const moaPages: Record<string, MoaWizardPage> = {};
+  for (const p of pages ?? []) {
+    if (!p.social_account_id) continue;
+    moaPages[p.social_account_id] = {
+      pageId: p.id,
+      slug: p.slug,
+      status: p.status,
+      offProducts: (offBlocks ?? []).filter((b) => b.page_id === p.id).map((b) => `${b.shop_code}:${b.shop_product_id}`),
+    };
+  }
+  return moaPages;
+}
+
+// 댓글 · DM 자동화(0062) — 관리자 · 매니저만. 설정 창의 템플릿 목록.
+async function loadAutomationTemplates(supabase: Supabase): Promise<TemplateView[]> {
+  const { data: tpl } = await supabase
+    .from("post_automation_templates")
+    .select("id, name, config")
+    .is("deleted_at", null)
+    .order("created_at", { ascending: true });
+  return (tpl ?? []).flatMap((t) => {
+    const c = configSchema.safeParse(t.config);
+    return c.success ? [{ id: t.id, name: t.name, config: c.data }] : [];
+  });
+}
+
 export default async function UploadPage({
   searchParams,
 }: {
@@ -119,6 +161,15 @@ export default async function UploadPage({
       };
     };
   };
+
+  // 임시 저장 · 모아링크 · 템플릿은 아래 목록과 서로 무관해 먼저 시작해 두고 함께 기다린다
+  // (2026-12-01 속도 개선 — 예전엔 목록 → 임시 저장 → 모아링크 페이지 → 블록 → 템플릿을 차례로 기다렸다).
+  const canManage = profile.role === "ADMIN" || profile.role === "MANAGER";
+  const extras = Promise.all([
+    draftId ? loadDraft(supabase, draftId) : null,
+    canManage ? loadMoaPages(supabase) : null,
+    canManage ? loadAutomationTemplates(supabase) : null,
+  ]).then(([initialDraft, moaPages, automationTemplates]) => ({ initialDraft, moaPages, automationTemplates }));
 
   // 토큰 만료(is_active=false) 계정도 목록에 남겨 마법사가 "비활성"으로 회색 표시한다
   // (선택은 불가). 연결 해제(0016)한 계정만 뺀다.
@@ -170,48 +221,7 @@ export default async function UploadPage({
   // 스레드 계정도 다른 플랫폼처럼 1단계에서 고른다(0058).
   const contentAccounts = accountsRes.data ?? [];
 
-  const initialDraft = draftId ? await loadDraft(supabase, draftId) : null;
-
-  // 모아링크 콘텐츠 연동(0065) — 관리자 · 매니저만. 계정마다 페이지와, 그 페이지에서 꺼 둔 상품 카드.
-  let moaPages: Record<string, MoaWizardPage> | null = null;
-  if (profile.role === "ADMIN" || profile.role === "MANAGER") {
-    const { data: pages } = await supabase.from("moa_pages").select("id, social_account_id, slug, status");
-    const pageIds = (pages ?? []).map((p) => p.id);
-    const { data: offBlocks } = pageIds.length
-      ? await supabase
-          .from("moa_blocks")
-          .select("page_id, shop_code, shop_product_id")
-          .in("page_id", pageIds)
-          .eq("kind", "PRODUCT")
-          .eq("in_auto_section", true)
-          .eq("enabled", false)
-          .is("deleted_at", null)
-      : { data: [] };
-    moaPages = {};
-    for (const p of pages ?? []) {
-      if (!p.social_account_id) continue;
-      moaPages[p.social_account_id] = {
-        pageId: p.id,
-        slug: p.slug,
-        status: p.status,
-        offProducts: (offBlocks ?? []).filter((b) => b.page_id === p.id).map((b) => `${b.shop_code}:${b.shop_product_id}`),
-      };
-    }
-  }
-
-  // 댓글 · DM 자동화(0062) — 관리자 · 매니저만. 설정 창의 템플릿 목록.
-  let automationTemplates: TemplateView[] | null = null;
-  if (profile.role === "ADMIN" || profile.role === "MANAGER") {
-    const { data: tpl } = await supabase
-      .from("post_automation_templates")
-      .select("id, name, config")
-      .is("deleted_at", null)
-      .order("created_at", { ascending: true });
-    automationTemplates = (tpl ?? []).flatMap((t) => {
-      const c = configSchema.safeParse(t.config);
-      return c.success ? [{ id: t.id, name: t.name, config: c.data }] : [];
-    });
-  }
+  const { initialDraft, moaPages, automationTemplates } = await extras;
 
   return (
     <main className="p-4 sm:p-6 space-y-6">

@@ -13,12 +13,20 @@ import { createClient } from "@/lib/supabase/server";
 
 export const getServerSupabase = cache(async () => createClient());
 
-export const getSessionUser = cache(async () => {
+export interface SessionUser {
+  id: string;
+  email: string | null;
+}
+
+// 로그인 확인은 getClaims — 토큰 서명을 공개 키(ES256, 모든 요청이 같이 쓰는 캐시)로 서버 안에서 확인해
+// 매 화면마다 Auth 서버에 묻던 왕복을 없앤다(2026-12-01 속도 개선). 화면에서 쓰는 값은 id · email뿐이라
+// 토큰 안의 값으로 충분하다. 다른 기기에서 로그아웃한 세션은 토큰이 끝날 때(최대 1시간)까지 통과할 수 있다.
+export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
   const supabase = await getServerSupabase();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  return user;
+  const { data } = await supabase.auth.getClaims();
+  const claims = data?.claims;
+  if (!claims?.sub) return null;
+  return { id: claims.sub, email: typeof claims.email === "string" ? claims.email : null };
 });
 
 export interface ProfileSummary {

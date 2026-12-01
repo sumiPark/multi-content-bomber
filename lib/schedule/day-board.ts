@@ -56,7 +56,10 @@ export async function loadDashboardAlerts(supabase: Supabase, now = Date.now()):
           .eq("track", "B")
           .gte("slot_date", addDays(today, -LOOKBACK_DAYS))
           .lte("slot_date", horizon),
-    supabase.from("track_settings").select("social_account_id, shoot_enabled, social_accounts(display_name, is_active, disconnected_at)"),
+    // 연결 끊김 경고는 AI 자동 칸이나 직접 촬영을 쓰는 계정만 — 둘 다 멈췄으면 쓸 행이 없어 읽지 않는다
+    AUTO_CONTENT_PAUSED && SHOOT_PAUSED
+      ? none
+      : supabase.from("track_settings").select("social_account_id, shoot_enabled, social_accounts(display_name, is_active, disconnected_at)"),
     AUTO_CONTENT_PAUSED ? none : supabase.from("slot_rules").select("social_account_id").eq("track", "B").eq("active", true),
     SHOOT_PAUSED
       ? none

@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import {
   Check,
@@ -177,7 +176,6 @@ export function AccountsPage({
   flashMessage,
   flashError,
 }: AccountsPageProps) {
-  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [editingGroup, setEditingGroup] = useState<GroupRow | null>(null);
   const [isCreating, setIsCreating] = useState(false);
@@ -194,7 +192,6 @@ export function AccountsPage({
   function handleResult(result: GroupActionResult, successLabel: string) {
     if (result.ok) {
       setActionMessage(`${successLabel} 완료`);
-      router.refresh();
     } else {
       setActionMessage(result.error);
     }
@@ -268,7 +265,6 @@ export function AccountsPage({
               if (result.ok) {
                 setIsCreating(false);
                 setActionMessage("그룹 생성 완료");
-                router.refresh();
               } else {
                 setActionMessage(result.error);
               }
@@ -292,7 +288,6 @@ export function AccountsPage({
               if (result.ok) {
                 setEditingGroup(null);
                 setActionMessage("그룹 수정 완료");
-                router.refresh();
               } else {
                 setActionMessage(result.error);
               }

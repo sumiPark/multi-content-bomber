@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Check, Pencil, RotateCcw, X } from "lucide-react";
 import {
@@ -68,7 +67,6 @@ function detailText(v: unknown): string | null {
 }
 
 function useAction() {
-  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const run = (fn: () => Promise<ProductActionResult>, done: string, after?: () => void) =>
@@ -78,7 +76,6 @@ function useAction() {
       if (r.ok) {
         setMessage({ ok: true, text: done });
         after?.();
-        router.refresh();
       } else setMessage({ ok: false, text: r.error });
     });
   return { isPending, message, run };

@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { copyTheme, updateTheme } from "@/app/(dashboard)/moa/actions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -38,7 +37,6 @@ export function DesignForm({
   otherPages: { id: string; label: string }[];
   onDraft: (t: MoaTheme | null) => void;
 }) {
-  const router = useRouter();
   const [pending, start] = useTransition();
   const [theme, setTheme] = useState<MoaTheme>(page.theme);
   const [copyFrom, setCopyFrom] = useState(otherPages[0]?.id ?? "");
@@ -56,7 +54,6 @@ export function DesignForm({
       if (!res.ok) return toast(res.error, "risk");
       toast("디자인을 저장했어요.");
       onDraft(null);
-      router.refresh();
     });
 
   const copy = () =>
@@ -65,7 +62,6 @@ export function DesignForm({
       if (!res.ok) return toast(res.error, "risk");
       toast("디자인을 복사했어요.");
       onDraft(null);
-      router.refresh();
     });
 
   return (

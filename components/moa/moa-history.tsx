@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { RotateCcw } from "lucide-react";
 import { restoreHistory } from "@/app/(dashboard)/moa/actions";
 import { Badge } from "@/components/ui/badge";
@@ -35,7 +34,6 @@ const ACTION_LABEL: Record<string, string> = {
 };
 
 export function MoaHistory({ entries, canManage }: { entries: MoaHistoryEntry[]; canManage: boolean }) {
-  const router = useRouter();
   const [pending, start] = useTransition();
   const [target, setTarget] = useState<MoaHistoryEntry | null>(null);
 
@@ -47,7 +45,6 @@ export function MoaHistory({ entries, canManage }: { entries: MoaHistoryEntry[];
       if (!res.ok) return toast(res.error, "risk");
       toast("되돌렸어요. 되돌린 것도 이력에 남아서 다시 되돌릴 수 있어요.");
       setTarget(null);
-      router.refresh();
     });
   };
 

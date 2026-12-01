@@ -56,34 +56,55 @@ export async function loadPostPerformance(supabase: Supabase, socialAccountId: s
     posted_at: string | null; views: number | null; reach: number | null; likes: number | null;
     comments: number | null; saved: number | null; shares: number | null; avg_watch_time_ms: number | null;
   };
-  const raw: Row[] = [];
-  for (let start = 0; ; start += PAGE) {
-    let q = supabase
-      .from("account_post_stats")
-      .select("post_id, platform_media_id, media_type, media_product_type, permalink, caption, thumb_path, posted_at, views, reach, likes, comments, saved, shares, avg_watch_time_ms")
-      .eq("social_account_id", socialAccountId)
-      .not("views", "is", null);
-    if (from) q = q.gte("posted_at", new Date(from).toISOString());
-    const { data } = await q.order("posted_at", { ascending: false }).range(start, start + PAGE - 1);
-    raw.push(...((data ?? []) as Row[]));
-    if (!data || data.length < PAGE) break;
-  }
-
-  const counted = () => supabase.from("account_post_stats").select("post_id", { count: "exact", head: true }).eq("social_account_id", socialAccountId);
-  const [{ count: total }, { count: pending }] = await Promise.all([counted(), counted().is("views", null).is("insights_checked_at", null)]);
+  // 게시물 목록 · 개수 · 공개 조회수 · 첫 수집 상태 · 마지막 AI 분석은 서로 무관해 함께 조회한다
+  // (2026-12-01 속도 개선 — 예전엔 차례로 기다렸다). 읽는 내용은 그대로.
+  const loadRaw = async () => {
+    const raw: Row[] = [];
+    for (let start = 0; ; start += PAGE) {
+      let q = supabase
+        .from("account_post_stats")
+        .select("post_id, platform_media_id, media_type, media_product_type, permalink, caption, thumb_path, posted_at, views, reach, likes, comments, saved, shares, avg_watch_time_ms")
+        .eq("social_account_id", socialAccountId)
+        .not("views", "is", null);
+      if (from) q = q.gte("posted_at", new Date(from).toISOString());
+      const { data } = await q.order("posted_at", { ascending: false }).range(start, start + PAGE - 1);
+      raw.push(...((data ?? []) as Row[]));
+      if (!data || data.length < PAGE) break;
+    }
+    return raw;
+  };
 
   // 공개 조회수 — 다른 계정 비교 수집이 읽은 최근 릴스만 있다
-  const { data: own } = await supabase.from("benchmark_accounts").select("id").eq("own_account_id", socialAccountId).maybeSingle();
-  const { data: pub } = own
-    ? await supabase.from("benchmark_posts").select("platform_media_id, view_count").eq("benchmark_account_id", own.id).not("view_count", "is", null)
-    : { data: [] };
-  const publicViews = new Map((pub ?? []).map((p) => [p.platform_media_id, p.view_count as number]));
+  const loadPublicViews = async () => {
+    const { data: own } = await supabase.from("benchmark_accounts").select("id").eq("own_account_id", socialAccountId).maybeSingle();
+    const { data: pub } = own
+      ? await supabase.from("benchmark_posts").select("platform_media_id, view_count").eq("benchmark_account_id", own.id).not("view_count", "is", null)
+      : { data: [] };
+    return new Map((pub ?? []).map((p) => [p.platform_media_id, p.view_count as number]));
+  };
 
-  // 보관한 표지 — 비공개 저장소라 서명 주소
+  const counted = () => supabase.from("account_post_stats").select("post_id", { count: "exact", head: true }).eq("social_account_id", socialAccountId);
+  const [raw, { count: total }, { count: pending }, publicViews, { data: sync }, { data: analysis }] = await Promise.all([
+    loadRaw(),
+    counted(),
+    counted().is("views", null).is("insights_checked_at", null),
+    loadPublicViews(),
+    supabase.from("post_history_sync").select("all_listed_at, media_listed").eq("social_account_id", socialAccountId).maybeSingle(),
+    supabase
+      .from("post_analyses")
+      .select("headline, findings, actions, created_at, reels_count")
+      .eq("social_account_id", socialAccountId)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+
+  // 보관한 표지 — 비공개 저장소라 서명 주소. 묶음(200개)끼리도 함께 요청한다.
   const paths = raw.flatMap((r) => (r.thumb_path ? [r.thumb_path] : [])).slice(0, SIGN_MAX);
   const signed = new Map<string, string>();
-  for (let i = 0; i < paths.length; i += SIGN_BATCH) {
-    const { data } = await supabase.storage.from("media").createSignedUrls(paths.slice(i, i + SIGN_BATCH), 3600);
+  const batches: string[][] = [];
+  for (let i = 0; i < paths.length; i += SIGN_BATCH) batches.push(paths.slice(i, i + SIGN_BATCH));
+  for (const { data } of await Promise.all(batches.map((b) => supabase.storage.from("media").createSignedUrls(b, 3600)))) {
     for (const s of data ?? []) if (s.path && s.signedUrl) signed.set(s.path, s.signedUrl);
   }
 
@@ -110,15 +131,6 @@ export async function loadPostPerformance(supabase: Supabase, socialAccountId: s
       ctaLike: isCtaLike(caption),
     };
   });
-
-  const { data: sync } = await supabase.from("post_history_sync").select("all_listed_at, media_listed").eq("social_account_id", socialAccountId).maybeSingle();
-  const { data: analysis } = await supabase
-    .from("post_analyses")
-    .select("headline, findings, actions, created_at, reels_count")
-    .eq("social_account_id", socialAccountId)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
 
   return {
     rows,

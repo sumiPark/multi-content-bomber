@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { updateAvatar, updatePageSettings } from "@/app/(dashboard)/moa/actions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,7 +17,6 @@ import { ImageField } from "./image-field";
 // 주소를 바꾸면 옛 주소로 들어온 방문자도 새 페이지로 연결된다(moa_slug_redirects).
 
 export function SettingsForm({ page, organizationId, canManage }: { page: MoaPageView; organizationId: string; canManage: boolean }) {
-  const router = useRouter();
   const [pending, start] = useTransition();
   const [slug, setSlug] = useState(page.slug);
   const [title, setTitle] = useState(page.title);
@@ -50,7 +48,6 @@ export function SettingsForm({ page, organizationId, canManage }: { page: MoaPag
         return;
       }
       toast(res.slug !== page.slug ? `저장했어요. 새 주소는 moa.cuma.co.kr/${res.slug}이고, 옛 주소도 연결돼요.` : "저장했어요.");
-      router.refresh();
     });
   };
 
@@ -59,7 +56,6 @@ export function SettingsForm({ page, organizationId, canManage }: { page: MoaPag
       const res = await updateAvatar({ pageId: page.id, url });
       if (!res.ok) return toast(res.error, "risk");
       toast(url ? "프로필 사진을 바꿨어요." : "프로필 사진을 지웠어요.");
-      router.refresh();
     });
 
   return (

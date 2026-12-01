@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { AlertTriangle, ExternalLink, Loader2 } from "lucide-react";
-import { AutoRefresh } from "@/components/products/auto-refresh";
+import { AutoRefresh } from "@/components/ui/auto-refresh";
 import { Badge } from "@/components/ui/badge";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { won } from "@/components/products/labels";
@@ -80,7 +80,7 @@ export function CollectionStatus({
 
   return (
     <section className="space-y-3 rounded-lg border bg-card p-4">
-      {running && <AutoRefresh intervalMs={20_000} />}
+      <AutoRefresh active={running} seconds={20} />
       <div className="flex items-center gap-2">
         <h2 className="text-sm font-semibold">수집 · 분석 현황</h2>
         {running && (

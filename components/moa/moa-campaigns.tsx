@@ -2,8 +2,6 @@
 
 import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import QRCode from "qrcode";
 import { Copy, Download, Plus, QrCode, Trash2 } from "lucide-react";
 import { createCampaign, deleteCampaign } from "@/app/(dashboard)/moa/actions";
 import { Badge } from "@/components/ui/badge";
@@ -57,7 +55,6 @@ export function MoaCampaigns({
   data: MoaCampaignsData;
   canManage: boolean;
 }) {
-  const router = useRouter();
   const [pending, start] = useTransition();
   const [adding, setAdding] = useState(false);
   const [qr, setQr] = useState<{ label: string; code: string | null } | null>(null);
@@ -194,7 +191,6 @@ export function MoaCampaigns({
           onClose={() => setAdding(false)}
           onDone={() => {
             setAdding(false);
-            router.refresh();
           }}
         />
       )}
@@ -214,7 +210,6 @@ export function MoaCampaigns({
             if (!res.ok) return toast(res.error, "risk");
             toast("목록에서 뺐어요.");
             setRemoving(null);
-            router.refresh();
           });
         }}
         onClose={() => setRemoving(null)}
@@ -287,10 +282,14 @@ function QrModal({ label, url, fileName, onClose }: { label: string; url: string
 
   useEffect(() => {
     let alive = true;
-    Promise.all([
-      QRCode.toDataURL(url, { width: 1024, margin: 2, errorCorrectionLevel: "M" }),
-      QRCode.toString(url, { type: "svg", margin: 2, errorCorrectionLevel: "M" }),
-    ])
+    // QR 라이브러리는 이 창을 열 때만 불러온다 — 모아링크 화면을 열 때마다 받지 않게(2026-12-01)
+    import("qrcode")
+      .then(({ default: QRCode }) =>
+        Promise.all([
+          QRCode.toDataURL(url, { width: 1024, margin: 2, errorCorrectionLevel: "M" }),
+          QRCode.toString(url, { type: "svg", margin: 2, errorCorrectionLevel: "M" }),
+        ]),
+      )
       .then(([p, s]) => {
         if (!alive) return;
         setPng(p);

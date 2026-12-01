@@ -37,6 +37,21 @@ const PROFILE_HISTORY = 4;
 // "며칠 전" 계산 기준 시각 — 요청마다 새로 그리는 서버 컴포넌트
 const pageNow = () => Date.now();
 
+// 최근 게시물 30개 + 마지막 성과 (게시물 성과 탭 아래 "최근 게시물 30개 · 팔로워 변화")
+async function loadBaselinePosts(supabase: Awaited<ReturnType<typeof getServerSupabase>>, accountId: string) {
+  const { data: posts } = await supabase
+    .from("social_posts")
+    .select("id, permalink, caption, thumbnail_url, media_product_type, posted_at")
+    .eq("social_account_id", accountId)
+    .order("posted_at", { ascending: false })
+    .limit(BASELINE_POSTS);
+  const postIds = (posts ?? []).map((p) => p.id);
+  const { data: metrics } = postIds.length
+    ? await supabase.from("post_latest_metrics").select("post_id, views, reach, likes, comments, saved, shares").in("post_id", postIds)
+    : { data: [] };
+  return { posts: posts ?? [], metrics: metrics ?? [] };
+}
+
 export default async function AnalyticsPage({
   searchParams,
 }: {
@@ -52,15 +67,51 @@ export default async function AnalyticsPage({
 
   const supabase = await getServerSupabase();
 
-  const { data: accountRows } = await supabase
-    .from("social_accounts")
-    .select("id, display_name, role_focus, role_note, created_at, is_active")
-    .eq("platform", "INSTAGRAM")
-    .is("disconnected_at", null)
-    .order("created_at", { ascending: true });
+  // 서로 결과가 필요 없는 조회는 한꺼번에 한다(2026-12-01 속도 개선 — 예전엔 계정 → 기준선 → 프로필 점수 →
+  // 서명 → 비교 목록 → 탭 내용을 차례로 기다렸다). 읽는 내용 · 화면은 그대로.
+  const [{ data: accountRows }, { data: linkRows }] = await Promise.all([
+    supabase
+      .from("social_accounts")
+      .select("id, display_name, role_focus, role_note, created_at, is_active")
+      .eq("platform", "INSTAGRAM")
+      .is("disconnected_at", null)
+      .order("created_at", { ascending: true }),
+    // 다른 계정 비교(0037) — 탭 숫자용 건수는 항상 읽는다
+    supabase.from("benchmark_links").select("social_account_id, benchmark_account_id"),
+  ]);
   const accounts = accountRows ?? [];
 
-  const baselines: BaselineAccount[] = await Promise.all(
+  // 프로필 점수(0034) — 계정마다 최근 채점 몇 개 (점수 변화 · 캡처 값 이어받기용).
+  // 주소로 다른 탭을 연 때는 채점 내용(items · rewrites · snapshot 등 큰 값)을 빼고 상태 · 팔로워만 읽는다.
+  const lightReviews = tabParam === "posts" || tabParam === "compare";
+  const reviewsP = Promise.all(
+    accounts.map(async (acc) => {
+      if (lightReviews) {
+        const { data } = await supabase
+          .from("profile_reviews")
+          .select("id, status, created_at, followers_count:snapshot->followers_count")
+          .eq("social_account_id", acc.id)
+          .order("created_at", { ascending: false })
+          .limit(PROFILE_HISTORY);
+        const rows = (data ?? []).map((r) => ({
+          id: r.id,
+          status: r.status,
+          created_at: r.created_at,
+          snapshot: { followers_count: typeof r.followers_count === "number" ? r.followers_count : null },
+        }));
+        return [acc.id, rows as unknown as ReviewRow[]] as const;
+      }
+      const { data } = await supabase
+        .from("profile_reviews")
+        .select("id, status, total_score, rescore, items, rewrites, summary, manual_input, snapshot, error, created_at, started_at, finished_at")
+        .eq("social_account_id", acc.id)
+        .order("created_at", { ascending: false })
+        .limit(PROFILE_HISTORY);
+      return [acc.id, (data ?? []) as unknown as ReviewRow[]] as const;
+    }),
+  );
+
+  const baselinesP: Promise<BaselineAccount[]> = Promise.all(
     accounts.map(async (acc) => {
       const { data: daily } = await supabase
         .from("account_daily")
@@ -91,22 +142,9 @@ export default async function AnalyticsPage({
     }),
   );
 
+  const [baselines, reviewEntries] = await Promise.all([baselinesP, reviewsP]);
   const collected = baselines.some((b) => b.lastCollectedOn);
-
-  // 프로필 점수(0034) — 계정마다 최근 채점 몇 개 (점수 변화 · 캡처 값 이어받기용)
-  const reviewsByAccount = new Map<string, ReviewRow[]>(
-    await Promise.all(
-      accounts.map(async (acc) => {
-        const { data } = await supabase
-          .from("profile_reviews")
-          .select("id, status, total_score, rescore, items, rewrites, summary, manual_input, snapshot, error, created_at, started_at, finished_at")
-          .eq("social_account_id", acc.id)
-          .order("created_at", { ascending: false })
-          .limit(PROFILE_HISTORY);
-        return [acc.id, (data ?? []) as unknown as ReviewRow[]] as const;
-      }),
-    ),
-  );
+  const reviewsByAccount = new Map<string, ReviewRow[]>(reviewEntries);
 
   // 프로필 점수 순서: 연결된 계정 먼저 → 팔로워 많은 순. 팔로워는 마지막 채점의 인스타 값, 없으면 성과 수집 값
   const followersOf = (id: string): number | null => {
@@ -128,22 +166,15 @@ export default async function AnalyticsPage({
 
   // 피드 진열 분석 이미지 — 비공개 저장소라 프로필 점수 탭을 열 때 서명 주소를 만든다
   const feedImages = new Map<string, string>();
-  if (tab === "profile") {
-    const paths = scoreAccounts.flatMap((a) => {
-      const snap = reviewsByAccount.get(a.id)?.find((r) => r.status === "DONE")?.snapshot as ProfileSnapshot | undefined;
-      return snap?.feed_review?.mosaic_path ? [{ id: a.id, path: snap.feed_review.mosaic_path }] : [];
-    });
-    if (paths.length) {
-      const { data: signed } = await supabase.storage.from("media").createSignedUrls(paths.map((p) => p.path), 3600);
-      for (const p of paths) {
-        const url = signed?.find((x) => x.path === p.path)?.signedUrl;
-        if (url) feedImages.set(p.id, url);
-      }
-    }
-  }
+  const feedPaths =
+    tab === "profile"
+      ? scoreAccounts.flatMap((a) => {
+          const snap = reviewsByAccount.get(a.id)?.find((r) => r.status === "DONE")?.snapshot as ProfileSnapshot | undefined;
+          return snap?.feed_review?.mosaic_path ? [{ id: a.id, path: snap.feed_review.mosaic_path }] : [];
+        })
+      : [];
 
   // 다른 계정 비교(0037) — 탭 숫자용 건수는 항상, 내용은 그 탭을 열 때만 읽는다
-  const { data: linkRows } = await supabase.from("benchmark_links").select("social_account_id, benchmark_account_id");
   const compareCount = new Set((linkRows ?? []).map((l) => l.benchmark_account_id)).size;
   const compareAccounts = scoreAccounts
     .filter((a) => a.active)
@@ -151,28 +182,29 @@ export default async function AnalyticsPage({
   // 고른 계정이 없으면 비교 목록이 있는 첫 계정
   const compareSelected = compareAccounts.find((a) => a.id === accountParam) ?? compareAccounts.find((a) => a.linkCount > 0) ?? compareAccounts[0] ?? null;
   const compareNow = pageNow();
-  const compareData = tab === "compare" && compareSelected ? await loadBenchmark(supabase, compareSelected.id, compareNow) : null;
   const canEditCompare = profile.role === "ADMIN" || profile.role === "MANAGER";
 
   // 게시물 성과 — 계정 하나씩, 고른 기간만. 그 탭을 열 때만 읽는다
   const postsPeriod = parsePostPeriod(periodParam);
   const postsNow = pageNow();
   const postsSelected = tab === "posts" ? (scoreAccounts.find((a) => a.id === accountParam) ?? scoreAccounts[0] ?? null) : null;
-  const postsData = postsSelected ? await loadPostPerformance(supabase, postsSelected.id, periodStart(postsPeriod, postsNow)) : null;
   const postsBaseline = postsSelected ? baselines.find((b) => b.id === postsSelected.id) ?? null : null;
-  if (postsBaseline) {
-    const { data: posts } = await supabase
-      .from("social_posts")
-      .select("id, permalink, caption, thumbnail_url, media_product_type, posted_at")
-      .eq("social_account_id", postsBaseline.id)
-      .order("posted_at", { ascending: false })
-      .limit(BASELINE_POSTS);
-    const postIds = (posts ?? []).map((p) => p.id);
-    const { data: metrics } = postIds.length
-      ? await supabase.from("post_latest_metrics").select("post_id, views, reach, likes, comments, saved, shares").in("post_id", postIds)
-      : { data: [] };
-    const metricByPost = new Map((metrics ?? []).map((m) => [m.post_id, m]));
-    postsBaseline.posts = (posts ?? []).map((p): BaselinePost => {
+
+  // 탭 내용 — 피드 이미지 서명 · 비교 · 게시물 성과 · 최근 게시물 30개는 서로 무관해 함께 조회한다
+  const [signedFeed, compareData, postsData, baselinePosts] = await Promise.all([
+    feedPaths.length ? supabase.storage.from("media").createSignedUrls(feedPaths.map((p) => p.path), 3600) : null,
+    tab === "compare" && compareSelected ? loadBenchmark(supabase, compareSelected.id, compareNow) : null,
+    postsSelected ? loadPostPerformance(supabase, postsSelected.id, periodStart(postsPeriod, postsNow)) : null,
+    postsBaseline ? loadBaselinePosts(supabase, postsBaseline.id) : null,
+  ]);
+  for (const p of feedPaths) {
+    const url = signedFeed?.data?.find((x) => x.path === p.path)?.signedUrl;
+    if (url) feedImages.set(p.id, url);
+  }
+  if (postsBaseline && baselinePosts) {
+    const { posts, metrics } = baselinePosts;
+    const metricByPost = new Map(metrics.map((m) => [m.post_id, m]));
+    postsBaseline.posts = posts.map((p): BaselinePost => {
       const m = metricByPost.get(p.id);
       return {
         id: p.id,

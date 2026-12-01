@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Check, Plus, Trash2 } from "lucide-react";
 import {
@@ -33,7 +32,6 @@ export const SCOPE_LABEL: Record<string, string> = {
 };
 
 function useRun() {
-  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const run = (fn: () => Promise<RuleActionResult>, after?: () => void) =>
@@ -42,7 +40,6 @@ function useRun() {
       const r = await fn();
       if (r.ok) {
         after?.();
-        router.refresh();
       } else setError(r.error);
     });
   return { isPending, error, run };

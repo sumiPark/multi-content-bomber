@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { Plus, Search, Trash2 } from "lucide-react";
 import { addBlock, searchMoaProducts, updateBlock, type BlockFieldsInput, type ProductHit } from "@/app/(dashboard)/moa/actions";
 import { Button } from "@/components/ui/button";
@@ -86,7 +85,6 @@ export function BlockForm({
   groups: { id: string; label: string }[];
   onClose: () => void;
 }) {
-  const router = useRouter();
   const [pending, start] = useTransition();
   const edit = target.mode === "edit" ? target.block : null;
   const kind: MoaBlockKind = edit ? edit.kind : target.mode === "add" ? target.kind : "LINK";
@@ -198,7 +196,6 @@ export function BlockForm({
             : "추가했어요.",
       );
       onClose();
-      router.refresh();
     });
   };
 

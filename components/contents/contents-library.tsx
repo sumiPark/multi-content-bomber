@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 import { Trash2, X as XIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -36,7 +35,6 @@ export function ContentsLibrary({
   currentUserId,
   pageLimit,
 }: Props) {
-  const router = useRouter();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -72,7 +70,6 @@ export function ContentsLibrary({
       if (result.ok) {
         toast(`${result.deleted}건을 삭제했어요.${result.notice ? ` ${result.notice}` : ""}`);
         setSelected(new Set());
-        router.refresh();
       } else {
         setActionMessage(result.error);
       }

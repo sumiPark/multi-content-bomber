@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { RefreshCw } from "lucide-react";
 import { updateAccountRoleAction } from "@/app/(dashboard)/accounts/actions";
@@ -100,7 +99,6 @@ function RoleRow({
   account: InstagramRoleRow;
   canManage: boolean;
 }) {
-  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [focus, setFocus] = useState<RoleFocus | "">(account.role_focus ?? "");
   const [note, setNote] = useState(account.role_note ?? "");
@@ -121,7 +119,6 @@ function RoleRow({
       });
       if (result.ok) {
         setMessage({ ok: true, text: "저장됨" });
-        router.refresh();
       } else {
         setMessage({ ok: false, text: result.error });
       }

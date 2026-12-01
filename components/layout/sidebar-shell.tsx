@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore, type ComponentType } from "react";
 import {
@@ -163,6 +163,22 @@ const EXTRA_TITLES: { prefix: string; title: string }[] = [
 
 const ROLE_LABEL: Record<string, string> = { ADMIN: "관리자", MANAGER: "매니저", STAFF: "멤버" };
 
+// 메뉴 아이콘 — 누른 화면을 아직 받는 중(미리 불러오기 전)이면 아이콘이 깜박여 눌린 것을 알린다.
+// useLinkStatus는 Link 안에서만 동작한다. 크기가 그대로라 메뉴가 밀리지 않는다.
+function NavIcon({ icon: Icon, active }: { icon: NavItem["icon"]; active: boolean }) {
+  const { pending } = useLinkStatus();
+  return (
+    <Icon
+      className={cn(
+        "size-[18px] shrink-0",
+        active || pending ? "text-sidebar-accent-foreground" : "text-muted-foreground",
+        pending && "motion-safe:animate-pulse",
+      )}
+      aria-hidden
+    />
+  );
+}
+
 function isActive(pathname: string, href: string): boolean {
   if (href === "/") return pathname === "/";
   return pathname === href || pathname.startsWith(`${href}/`);
@@ -284,7 +300,7 @@ export function SidebarShell({
                         : "text-ink-2 hover:bg-surface-2",
                     )}
                   >
-                    <Icon className={cn("size-[18px] shrink-0", active ? "text-sidebar-accent-foreground" : "text-muted-foreground")} aria-hidden />
+                    <NavIcon icon={Icon} active={active} />
                     <span className="truncate">{item.label}</span>
                     {renderBadge(item)}
                   </Link>
