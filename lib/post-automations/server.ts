@@ -567,7 +567,10 @@ export async function processEvent(service: Service, eventId: string, opts: { fo
         return "한도 — 미룸";
       }
       if (e.kind === "TOKEN") {
+        // 연결이 끊겼다 — 설정을 멈추고 이 댓글은 보낼 차례로 남긴다. 다시 연결해 켜면(7일 안이면) 이어서 보낸다.
         await service.from("post_automations").update({ status: "PAUSED", paused_reason: "ACCOUNT" }).eq("id", automation.id);
+        await releaseWithRetry(service, ev, { dm_status: "PENDING", dm_error: dmErrorText(e) }, new Date(Date.now() + 30 * 60_000).toISOString());
+        return "계정 연결 끊김 — 멈춤";
       }
       await service.from("post_automation_events").update({
         dm_status: "FAILED", dm_format: format, dm_error: dmErrorText(e), reply_status: ev.reply_status === "PENDING" && effectiveReplyWhen(cfg) === "dm" ? "SKIPPED" : ev.reply_status, locked_at: null,
@@ -606,7 +609,10 @@ export async function processEvent(service: Service, eventId: string, opts: { fo
           // 유튜브 할당량 초과는 자정(태평양 시간)에 풀린다 — 1시간 뒤 다시
           const retryMs = e instanceof YouTubeApiError ? 60 * 60_000 : 15 * 60_000;
           if (api && (api.kind === "TOKEN" || api.kind === "PERMISSION")) {
+            // 연결 · 권한 문제 — 설정을 멈추고 이 답글은 달 차례로 남긴다(다시 연결해 켜면 이어서 단다)
             await service.from("post_automations").update({ status: "PAUSED", paused_reason: "ACCOUNT" }).eq("id", automation.id);
+            await releaseWithRetry(service, ev, { reply_status: "PENDING", reply_error: replyErrorText(e) }, new Date(Date.now() + 30 * 60_000).toISOString());
+            return "계정 연결 끊김 — 멈춤";
           }
           await service.from("post_automation_events").update({
             reply_status: retry ? "PENDING" : api?.kind === "NOT_FOUND" ? "SKIPPED" : "FAILED",
@@ -734,7 +740,16 @@ export async function pollAutomation(service: Service, automation: AutomationRow
     await service.from("post_automations").update({ last_polled_at: nowIso() }).eq("id", automation.id);
     return { newEvents };
   }
-  const account = await loadAccount(service, automation.social_account_id);
+  // 성공하면 점검 실패 기록을 비운다(0071)
+  const ok = { last_poll_error: null, last_poll_error_at: null };
+  let account: AccountAuth;
+  try {
+    account = await loadAccount(service, automation.social_account_id);
+  } catch (e) {
+    // 해제 · 토큰 만료 계정 — 보내기(processEvent)와 같이 멈춘다. 다시 연결해 켜면 이어서 확인한다.
+    await service.from("post_automations").update({ status: "PAUSED", paused_reason: "ACCOUNT" }).eq("id", automation.id);
+    throw e;
+  }
 
   // 틱톡 — 웹훅이 없어 여기가 유일한 입구. 정렬이 안 돼 끝까지 읽고 시각으로 거른다.
   if (automation.platform === "TIKTOK") {
@@ -761,6 +776,7 @@ export async function pollAutomation(service: Service, automation: AutomationRow
       if (id) newEvents.push(id);
     }
     await service.from("post_automations").update({
+      ...ok,
       last_polled_at: nowIso(),
       last_comment_count: comments.length,
       ...(needBackfill ? { backfill_done_at: nowIso() } : {}),
@@ -789,6 +805,7 @@ export async function pollAutomation(service: Service, automation: AutomationRow
       if (id) newEvents.push(id);
     }
     await service.from("post_automations").update({
+      ...ok,
       last_polled_at: nowIso(),
       last_comment_count: null,
       ...(needBackfill ? { backfill_done_at: nowIso() } : {}),
@@ -796,10 +813,27 @@ export async function pollAutomation(service: Service, automation: AutomationRow
     return { newEvents };
   }
 
-  const media = await getInstagramMedia(automation.platform_post_id, account.token);
+  // 인스타 — 토큰 오류면 멈추고, 게시물이 지워졌으면 알아볼 수 있는 문구로(화면 · 사이드바 알림에 남는다)
+  const igCall = async <T>(fn: () => Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof InstagramApiError) {
+        if (e.kind === "TOKEN") {
+          await service.from("post_automations").update({ status: "PAUSED", paused_reason: "ACCOUNT" }).eq("id", automation.id);
+          throw new Error("인스타 연결이 끊겼어요. 계정 연동에서 다시 연결해 주세요.");
+        }
+        if (e.kind === "NOT_FOUND") throw new Error("게시물을 찾을 수 없어요. 인스타에서 지워졌는지 확인해 주세요.");
+        if (e.kind === "RATE_LIMIT") throw new Error("인스타 호출 한도를 넘었어요. 잠시 뒤 다시 확인해요.");
+      }
+      throw e;
+    }
+  };
+  const postId = automation.platform_post_id;
+  const media = await igCall(() => getInstagramMedia(postId, account.token));
   const count = media.commentsCount ?? null;
   if (needBackfill || count === null || count !== automation.last_comment_count) {
-    const comments = await listAllComments(automation.platform_post_id, account.token);
+    const comments = await igCall(() => listAllComments(postId, account.token));
     const since = needBackfill
       ? Date.now() - PRIVATE_REPLY_WINDOW_DAYS * DAY_MS
       : automation.starts_at ? new Date(automation.starts_at).getTime() : 0;
@@ -812,11 +846,84 @@ export async function pollAutomation(service: Service, automation: AutomationRow
     }
   }
   await service.from("post_automations").update({
+    ...ok,
     last_polled_at: nowIso(),
     last_comment_count: count,
     ...(needBackfill ? { backfill_done_at: nowIso() } : {}),
   }).eq("id", automation.id);
   return { newEvents };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 다시 켜기 · 1분 점검의 정리 작업 (0071)
+
+/**
+ * 멈춘 설정을 다시 진행한다 — 사람이 켤 때 · 품절이 풀렸을 때.
+ * 끈 동안 늘어난 댓글을 다시 훑게 댓글 수 기억을 지우고(7일 안이면 이어서 처리), 미뤄 둔 기록을 바로 보낼 차례로.
+ */
+export async function resumeAutomation(service: Service, id: string, opts: { fromStatus?: string; fromReason?: string } = {}): Promise<boolean> {
+  let q = service
+    .from("post_automations")
+    .update({ status: "ACTIVE", paused_reason: null, last_comment_count: null, last_polled_at: null, last_poll_error: null, last_poll_error_at: null })
+    .eq("id", id);
+  if (opts.fromStatus) q = q.eq("status", opts.fromStatus);
+  if (opts.fromReason) q = q.eq("paused_reason", opts.fromReason);
+  const { data, error } = await q.select("id");
+  if (error) throw new Error(error.message);
+  if (!data?.length) return false;
+  await service
+    .from("post_automation_events")
+    .update({ next_attempt_at: nowIso() })
+    .eq("automation_id", id)
+    .or("dm_status.eq.PENDING,reply_status.eq.PENDING");
+  return true;
+}
+
+// 보내는 도중 실행이 끊겨(60초 제한 등) "보내는 중"으로 남은 기록 — 실제로 갔을 수 있어 다시 보내지 않고 사람이 확인하게 둔다.
+const STUCK_SENDING_MS = 5 * 60_000;
+
+export async function recoverStuckSending(service: Service): Promise<number> {
+  const before = new Date(Date.now() - STUCK_SENDING_MS).toISOString();
+  const [dm, reply] = await Promise.all([
+    service
+      .from("post_automation_events")
+      .update({ dm_status: "UNKNOWN", dm_error: "보내는 도중 처리가 끊겨 DM이 갔는지 확인되지 않았어요.", locked_at: null })
+      .eq("dm_status", "SENDING")
+      .lt("updated_at", before)
+      .select("id"),
+    service
+      .from("post_automation_events")
+      .update({ reply_status: "FAILED", reply_error: "답글을 다는 도중 처리가 끊겨 달렸는지 확인되지 않았어요. 게시물 댓글에서 먼저 확인해 주세요.", locked_at: null })
+      .eq("reply_status", "SENDING")
+      .lt("updated_at", before)
+      .select("id"),
+  ]);
+  return (dm.data?.length ?? 0) + (reply.data?.length ?? 0);
+}
+
+/** 품절로 멈춘 설정 중 상품이 다시 판매 중인 것을 다시 진행한다. */
+export async function resumeRestockedAutomations(service: Service): Promise<number> {
+  const { data: rows } = await service
+    .from("post_automations")
+    .select("id, product_id, ends_at")
+    .eq("status", "PAUSED")
+    .eq("paused_reason", "SOLDOUT")
+    .is("deleted_at", null)
+    .not("product_id", "is", null)
+    .limit(50);
+  const live = (rows ?? []).filter((r) => !r.ends_at || new Date(r.ends_at).getTime() > Date.now());
+  if (!live.length) return 0;
+  const { data: products } = await service
+    .from("products")
+    .select("id")
+    .in("id", [...new Set(live.map((r) => r.product_id!))])
+    .eq("stock_status", "available");
+  const available = new Set((products ?? []).map((p) => p.id));
+  let n = 0;
+  for (const r of live) {
+    if (available.has(r.product_id!) && (await resumeAutomation(service, r.id, { fromStatus: "PAUSED", fromReason: "SOLDOUT" }))) n++;
+  }
+  return n;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -81,6 +81,23 @@ export interface PostingItem {
     avatarUrl: string | null;
     disconnected: boolean;
   };
+  /** 이 발행에 붙은 댓글 · DM 자동화(콘텐츠 생성에서 켬) — 없으면 null */
+  automation: { status: string; pausedReason: string | null } | null;
+}
+
+// 발행에 붙은 댓글 · DM 자동화 상태 — 발행 줄 아래 한 줄로
+function automationLabel(a: NonNullable<PostingItem["automation"]>): string {
+  if (a.status === "WAITING") return "게시되면 시작";
+  if (a.status === "ACTIVE") return "진행 중";
+  if (a.status === "ENDED") return "끝남";
+  if (a.pausedReason === "PUBLISH_FAILED") return "다시 시도해 게시되면 시작";
+  if (a.pausedReason === "PUBLISH_CANCELLED") return "발행 취소로 멈춤";
+  return "멈춤";
+}
+
+// 취소 · 숨김 확인 문구 — 게시를 기다리는 자동화가 있으면 같이 멈춘다고 알린다
+function withAutomationNote(message: string, items: Array<Pick<PostingItem, "automation">>): string {
+  return items.some((p) => p.automation?.status === "WAITING") ? `${message} 붙어 있는 댓글 · DM 자동화도 같이 멈춰요.` : message;
 }
 
 interface PostingsPageProps {
@@ -593,7 +610,10 @@ export function PostingsPage({
                 cancelPostingsAction,
                 selectedItems.filter(canCancelPosting).map((p) => p.id),
                 "발행을 취소했어요",
-                "고른 항목의 발행을 취소할까요? 이미 올리는 중인 건은 취소되지 않아요.",
+                withAutomationNote(
+                  "고른 항목의 발행을 취소할까요? 이미 올리는 중인 건은 취소되지 않아요.",
+                  selectedItems.filter(canCancelPosting),
+                ),
               )
             }
             onDelete={() =>
@@ -601,7 +621,10 @@ export function PostingsPage({
                 deletePostingsAction,
                 selectedItems.map((p) => p.id),
                 "목록에서 숨겼어요",
-                `${selected.size}건을 배포 관리 목록에서 숨길까요? 콘텐츠와 SNS 게시물은 지워지지 않아요.`,
+                withAutomationNote(
+                  `${selected.size}건을 배포 관리 목록에서 숨길까요? 콘텐츠와 SNS 게시물은 지워지지 않아요.`,
+                  selectedItems.filter(canCancelPosting),
+                ),
               )
             }
             onClear={() => setSelected(new Set())}
@@ -624,7 +647,7 @@ export function PostingsPage({
               cancelPostingsAction,
               [id],
               "발행을 취소했어요",
-              "이 발행을 취소할까요?",
+              withAutomationNote("이 발행을 취소할까요?", enriched.filter((p) => p.id === id)),
             )
           }
         />
@@ -652,7 +675,7 @@ export function PostingsPage({
               cancelPostingsAction,
               [id],
               "발행을 취소했어요",
-              "이 발행을 취소할까요?",
+              withAutomationNote("이 발행을 취소할까요?", enriched.filter((p) => p.id === id)),
             )
           }
           onHide={(id) =>
@@ -660,7 +683,10 @@ export function PostingsPage({
               deletePostingsAction,
               [id],
               "목록에서 숨겼어요",
-              "이 발행을 배포 관리 목록에서 숨길까요? 콘텐츠와 SNS 게시물은 지워지지 않아요.",
+              withAutomationNote(
+                "이 발행을 배포 관리 목록에서 숨길까요? 콘텐츠와 SNS 게시물은 지워지지 않아요.",
+                enriched.filter((p) => p.id === id && canCancelPosting(p)),
+              ),
             )
           }
         />
@@ -1237,6 +1263,11 @@ function Row({
               title={item.lastError}
             >
               {item.lastError}
+            </span>
+          )}
+          {item.automation && (
+            <span className="text-xs text-muted-foreground">
+              댓글 · DM 자동화 · {automationLabel(item.automation)}
             </span>
           )}
         </div>

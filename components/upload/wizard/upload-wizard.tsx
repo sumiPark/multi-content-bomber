@@ -74,6 +74,7 @@ import {
   EMPTY_MOA_LINK,
   MoaLinkBox,
   moaTargetAccounts,
+  type MoaLinkProduct,
   type MoaLinkState,
   type MoaWizardPage,
 } from "./moa-link-box";
@@ -811,6 +812,19 @@ export function UploadWizard({
           automationTargets(automations, selectedAccounts).map(([a, v]) => [a.id, { config: v.config, productId: v.product?.id ?? null }]),
         )
       : {};
+    // 모아링크 연결 — 실패해도 발행 등록은 그대로 하고 알려 준다(모아링크 화면에서 직접 추가할 수 있다).
+    const linkMoa = () =>
+      linkContentToMoa({
+        contentId,
+        accountIds: moaTargets.map((a) => a.id),
+        products: moaLink.products.map((p) => ({ shop: p.shop, productId: p.productId, intro: p.intro })),
+        reveal: moaLink.reveal,
+        revealAt: moaLink.reveal === "AT" ? new Date(moaLink.revealAt).toISOString() : null,
+      }).catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
+    // "게시되면 · 정한 시각에 공개"는 발행 등록보다 먼저 연결한다 — 워커가 아주 빨리 끝나면 게시 처리가 연결을 못 보고
+    // 카드 공개 · 첫 댓글 "#번호" 줄이 빠졌다. 발행 등록이 실패하면 공개 대기 카드는 모아링크 점검이 정리하고,
+    // 다시 완료하면 그대로 이어진다(upsert). "지금 공개"는 게시와 상관없어 발행 등록 뒤 그대로.
+    const moaEarly = moaTargets.length > 0 && moaLink.reveal !== "NOW" ? await linkMoa() : null;
     const result = await createPublishJobsAction({
       contentId,
       accountIds: selectedAccountIds,
@@ -830,15 +844,8 @@ export function UploadWizard({
     }
     // 등록은 됐지만 알릴 것(자동화를 못 켬 · 즉시 실행 트리거 실패 등)
     if (result.note) toast(result.note, "risk");
-    // 모아링크 연결 — 실패해도 발행 등록은 그대로 두고 알려 준다(모아링크 화면에서 직접 추가할 수 있다).
     if (moaTargets.length > 0) {
-      const moa = await linkContentToMoa({
-        contentId,
-        accountIds: moaTargets.map((a) => a.id),
-        products: moaLink.products.map((p) => ({ shop: p.shop, productId: p.productId, intro: p.intro })),
-        reveal: moaLink.reveal,
-        revealAt: moaLink.reveal === "AT" ? new Date(moaLink.revealAt).toISOString() : null,
-      }).catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
+      const moa = moaEarly ?? (await linkMoa());
       if (!moa.ok) toast(`게시는 등록했어요. 모아링크 연결은 하지 못했어요: ${moa.error}`, "risk");
       else
         toast(
@@ -1115,6 +1122,37 @@ export function UploadWizard({
                   accounts={selectedAccounts}
                   templates={automationTemplates}
                   disabled={completing}
+                  moaProducts={moaLink.products}
+                  moaAccountIds={moaPages ? moaTargetAccounts(moaLink, selectedAccounts, moaPages).map((a) => a.id) : []}
+                  onAddToMoa={
+                    moaPages
+                      ? (p) => {
+                          if (p.shop === undefined || p.shopProductId === undefined) return;
+                          if (moaLink.products.some((m) => m.shop === p.shop && m.productId === p.shopProductId)) return;
+                          if (moaLink.products.length >= 10) {
+                            toast("모아링크 상품은 10개까지 연결할 수 있어요.", "risk");
+                            return;
+                          }
+                          setMoaLink({
+                            ...moaLink,
+                            products: [
+                              ...moaLink.products,
+                              {
+                                shop: p.shop as MoaLinkProduct["shop"],
+                                productId: p.shopProductId,
+                                name: p.name,
+                                image: p.image,
+                                price: null,
+                                statusLabel: p.soldOut ? "품절" : "판매 중",
+                                onSale: !p.soldOut,
+                                intro: "",
+                              },
+                            ],
+                          });
+                          toast(`모아링크 상품에 ${p.name}을(를) 추가했어요.`);
+                        }
+                      : undefined
+                  }
                 />
               ) : null
             }

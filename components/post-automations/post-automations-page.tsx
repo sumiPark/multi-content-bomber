@@ -70,7 +70,11 @@ export function PostAutomationsPage({
   const activeCount = live.filter((a) => a.status === "ACTIVE").length;
   const soldout = live.filter((a) => a.status === "PAUSED" && a.pausedReason === "SOLDOUT");
   const accountPaused = live.filter((a) => a.status === "PAUSED" && a.pausedReason === "ACCOUNT");
+  const publishFailed = live.filter((a) => a.status === "PAUSED" && a.pausedReason === "PUBLISH_FAILED");
+  const postUnknown = live.filter((a) => a.status === "PAUSED" && a.pausedReason === "POST_UNKNOWN");
   const firstFailed = live.filter((a) => a.firstStatus === "FAILED");
+  // 5분 점검이 15분 넘게 댓글을 못 읽는 게시물 (0071)
+  const pollFailing = live.filter((a) => a.pollAlert);
 
   const drawerItem = drawer ? (automations.find((a) => a.id === drawer.id) ?? null) : null;
   const canAdd = canManage && !!account?.isActive && !account?.needsCommentScope;
@@ -219,7 +223,38 @@ export function PostAutomationsPage({
               icon={<CirclePause className="size-[18px]" />}
               action={canManage ? <Button variant="outline" size="sm" onClick={() => openEdit(a)}>설정 고치기</Button> : null}
             >
-              <b className="text-foreground">{(a.productId && products[a.productId]?.name) || "연결 상품"}</b> 상품이 품절되어 게시물 1개의 자동화를 멈췄어요. 품절 안내 문구를 넣거나 상품을 바꾸면 다시 켤 수 있어요.
+              <b className="text-foreground">{(a.productId && products[a.productId]?.name) || "연결 상품"}</b> 상품이 품절되어 게시물 1개의 자동화를 멈췄어요. 다시 판매되면 자동으로 이어서 진행해요. 그 전에 쓰려면 품절 안내 문구를 넣거나 상품을 바꿔 주세요.
+            </Note>
+          ))}
+
+          {publishFailed.length > 0 && (
+            <Note tone="risk" icon={<CircleAlert className="size-[18px]" />}>
+              발행에 실패해 게시물 {publishFailed.length}개의 자동화를 시작하지 못했어요. 배포 관리에서 다시 시도하면 게시된 뒤 시작해요.{" "}
+              <Link href="/postings?status=failed" className="font-semibold text-primary hover:underline">
+                배포 관리
+              </Link>
+            </Note>
+          )}
+
+          {postUnknown.length > 0 && (
+            <Note
+              tone="risk"
+              icon={<CircleAlert className="size-[18px]" />}
+              action={canManage ? <Button variant="outline" size="sm" disabled={!canAdd} onClick={() => setPickerOpen(true)}>게시물에 켜기</Button> : null}
+            >
+              틱톡에서 게시물 번호를 받지 못해 게시물 {postUnknown.length}개의 자동화를 시작하지 못했어요. 게시물에 켜기에서 그 영상을 골라 새로 켜 주세요.
+            </Note>
+          )}
+
+          {pollFailing.map((a) => (
+            <Note
+              key={a.id}
+              tone="warn"
+              icon={<CircleAlert className="size-[18px]" />}
+              action={<Button variant="outline" size="sm" onClick={() => setDrawer({ id: a.id, filter: "all" })}>자세히</Button>}
+            >
+              <b className="text-foreground">새 댓글을 확인하지 못하고 있어요</b> · {captionTitle(a.caption)}
+              {a.pollError && <span className="mt-0.5 block text-xs text-warn">{a.pollError}</span>}
             </Note>
           ))}
 

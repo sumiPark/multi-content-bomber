@@ -19,6 +19,7 @@ import {
   deleteAutomation,
   listAutomationEvents,
   resolveUnknownEvent,
+  retryFailedEvent,
   type EventCursor,
   type EventView,
 } from "@/app/(dashboard)/post-automations/actions";
@@ -150,6 +151,23 @@ export function AutomationDrawer({
     });
   }
 
+  // 실패한 DM · 답글 다시 보내기 — 보내지 못한 것이 확인된 건이라 확인 창 없이
+  function retryFailed(e: EventView) {
+    setBusyEvent(e.id);
+    startTransition(async () => {
+      const r = await retryFailedEvent(e.id);
+      setBusyEvent(null);
+      if (!r.ok) {
+        toast(r.error, "risk");
+        return;
+      }
+      if (r.result === "보냄" || r.result === "답글 처리") toast("다시 보냈어요.");
+      else if (r.result.startsWith("자동화가 꺼져")) toast(r.result);
+      else toast(`다시 보내지 못했어요: ${r.result}`, "risk");
+      setReload((n) => n + 1);
+    });
+  }
+
   function remove() {
     startTransition(async () => {
       const r = await deleteAutomation(a.id);
@@ -206,6 +224,11 @@ export function AutomationDrawer({
                 )}
               </span>
             </div>
+            {a.status === "ACTIVE" && a.pollError && (
+              <p className="mt-1 text-xs text-warn">
+                새 댓글 확인 실패{a.pollErrorAt && <> (<RelativeTime iso={a.pollErrorAt} />부터)</>}: {a.pollError}
+              </p>
+            )}
           </div>
           <Button variant="ghost" size="icon" onClick={onClose} aria-label="닫기" autoFocus>
             <XIcon />
@@ -220,7 +243,7 @@ export function AutomationDrawer({
                 설정 수정
               </Button>
             )}
-            {canManage && (a.status === "ACTIVE" || a.status === "PAUSED") && (
+            {canManage && (a.status === "ACTIVE" || (a.status === "PAUSED" && !!a.platformPostId)) && (
               <Button variant="outline" size="sm" disabled={togglePending} onClick={() => onToggle(a.status !== "ACTIVE")}>
                 {a.status === "ACTIVE" ? (
                   <>
@@ -341,6 +364,7 @@ export function AutomationDrawer({
                           busy={isPending && busyEvent === e.id}
                           onMarkSent={() => resolve(e, "MARKED_SENT")}
                           onResend={() => setResendTarget(e)}
+                          onRetryFailed={() => retryFailed(e)}
                         />
                       ))}
                     </ul>
@@ -467,12 +491,14 @@ function EventRow({
   busy,
   onMarkSent,
   onResend,
+  onRetryFailed,
 }: {
   e: EventView;
   canManage: boolean;
   busy: boolean;
   onMarkSent: () => void;
   onResend: () => void;
+  onRetryFailed: () => void;
 }) {
   const name = e.username ?? "알 수 없는 사용자";
   const dmKey = e.dmStatus === "NONE" && e.skipReason ? "SKIPPED" : e.dmStatus;
@@ -538,6 +564,14 @@ function EventRow({
               </Button>
             </div>
           </>
+        )}
+        {(e.dmStatus === "FAILED" || e.replyStatus === "FAILED") && canManage && (
+          <div className="mt-0.5 flex gap-1.5">
+            <Button variant="outline" size="sm" disabled={busy} onClick={onRetryFailed}>
+              {busy && <LoaderCircle className="size-3.5 animate-spin" />}
+              {e.dmStatus === "FAILED" ? "DM 다시 보내기" : "답글 다시 달기"}
+            </Button>
+          </div>
         )}
       </div>
     </li>

@@ -1,8 +1,16 @@
 import { NextResponse } from "next/server";
-import { pollAutomation, postFirstComment, processEvent } from "@/lib/post-automations/server";
+import {
+  pollAutomation,
+  postFirstComment,
+  processEvent,
+  recoverStuckSending,
+  resumeRestockedAutomations,
+} from "@/lib/post-automations/server";
+import { syncAutomationsWithPublish } from "@/lib/post-publish";
 import { createServiceClient } from "@/lib/supabase/service";
 
 // 게시물 댓글 · DM 자동화 (0062) — pg_cron이 1분마다, 할 일이 있을 때만 POST로 부른다.
+//   0. 정리 (0071) — 발행 상태 맞추기 · 보내는 도중 끊긴 기록을 "확인 필요"로 · 재입고된 설정 다시 진행
 //   1. 첫 댓글 대기(PENDING) 등록
 //   2. 놓친 댓글 찾기 — 5분 넘게 확인 안 한 켜진 게시물 · "이미 달린 댓글에도" 처음 훑기
 //   3. 미룬 DM · 답글 다시 보내기 (claim_post_automation_events, SKIP LOCKED)
@@ -29,7 +37,34 @@ export async function POST(request: Request) {
   }
   if (valid !== true) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
 
-  const out = { firstComments: [] as string[], polled: 0, pollErrors: [] as string[], sent: [] as string[] };
+  const out = {
+    publishSync: [] as string[],
+    stuckSending: 0,
+    restocked: 0,
+    firstComments: [] as string[],
+    polled: 0,
+    pollErrors: [] as string[],
+    sent: [] as string[],
+    errors: [] as string[],
+  };
+
+  // 0. 정리 (0071) — 발행 상태와 어긋난 자동화 맞추기 · 보내는 도중 끊긴 기록 · 품절이 풀린 설정 다시 진행.
+  //    단계마다 따로 — 하나가 실패해도 아래 발송은 그대로 한다.
+  try {
+    out.publishSync = await syncAutomationsWithPublish(service, deadline);
+  } catch (err) {
+    out.errors.push(`발행 상태: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200));
+  }
+  try {
+    out.stuckSending = await recoverStuckSending(service);
+  } catch (err) {
+    out.errors.push(`끊긴 발송: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200));
+  }
+  try {
+    out.restocked = await resumeRestockedAutomations(service);
+  } catch (err) {
+    out.errors.push(`재입고: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200));
+  }
 
   // 1. 첫 댓글
   const { data: firsts } = await service
@@ -66,9 +101,14 @@ export async function POST(request: Request) {
       await pollAutomation(service, a);
       out.polled++;
     } catch (err) {
-      out.pollErrors.push(`${a.id.slice(0, 8)}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200));
-      // 실패해도 다음 주기에 같은 게시물만 붙잡지 않게 확인 시각은 남긴다
-      await service.from("post_automations").update({ last_polled_at: new Date().toISOString() }).eq("id", a.id);
+      const msg = (err instanceof Error ? err.message : String(err)).slice(0, 300);
+      out.pollErrors.push(`${a.id.slice(0, 8)}: ${msg}`.slice(0, 200));
+      // 실패해도 다음 주기에 같은 게시물만 붙잡지 않게 확인 시각은 남긴다. 실패 내용 · 처음 실패한 시각은 화면 알림용(0071)
+      const now = new Date().toISOString();
+      await service
+        .from("post_automations")
+        .update({ last_polled_at: now, last_poll_error: msg, last_poll_error_at: a.last_poll_error_at ?? now })
+        .eq("id", a.id);
     }
   }
 

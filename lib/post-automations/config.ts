@@ -192,8 +192,12 @@ export const charCount = (s: string) => [...s].length;
 //   - 문구에 이미 같은 번호가 있으면 붙이지 않는다
 //   - 틱톡 댓글은 글자 수 상한이 짧아(150자 안팎, 실측 전) 넘으면 짧은 줄로, 그래도 넘으면 붙이지 않는다
 
+// 공식 문서는 없고 여러 안내가 150자(한 곳만 1,200자) — 짧은 쪽이 어느 경우든 안전하다(모아링크 세션 확인, 2026-12-01).
+// 첫 댓글 · 답글 길이 검사(validateConfig)도 이 값을 쓴다.
 export const TIKTOK_COMMENT_MAX_CHARS = 150;
-export const moaNumberLine = (no: number) => `프로필 링크에서 #${no} 검색하면 바로 찾을 수 있어요.`;
+// 유튜브는 링크가 채널 프로필에 있다
+export const moaNumberLine = (no: number, platform: AutomationPlatform = "INSTAGRAM") =>
+  `${platform === "YOUTUBE" ? "채널 프로필" : "프로필"} 링크에서 #${no} 검색하면 바로 찾을 수 있어요.`;
 
 export function withMoaNumber(
   text: string,
@@ -204,7 +208,8 @@ export function withMoaNumber(
   if (new RegExp(`#${no}(?!\\d)`).test(text)) return text;
   if (opts.kind === "reply" && !text.includes("프로필")) return text;
   const max = opts.platform === "TIKTOK" ? TIKTOK_COMMENT_MAX_CHARS : Number.POSITIVE_INFINITY;
-  for (const line of [moaNumberLine(no), `(프로필 링크 #${no})`]) {
+  const short = `(${opts.platform === "YOUTUBE" ? "채널 프로필" : "프로필"} 링크 #${no})`;
+  for (const line of [moaNumberLine(no, opts.platform), short]) {
     const next = `${text} ${line}`;
     if (charCount(next) <= max) return next;
   }
@@ -294,6 +299,31 @@ export function validateConfig(c: AutomationConfig, ctx: ValidateContext): Confi
   }
 
   if (c.reply.on && !c.reply.texts.some((t) => t.trim())) E.reply = "답글 문구를 하나 이상 넣어 주세요.";
+
+  // 첫 댓글 · 답글에 상품 이름이 들어 있는데 상품이 없으면 "상품"이라는 글자로 나간다
+  const usesProduct = (t: string) => /\{상품명\}/.test(t);
+  if (!p) {
+    if (!E.first && c.first.on && usesProduct(c.first.text)) {
+      E.first = "첫 댓글에 상품 이름이 들어 있어요. 상품을 고르거나 {상품명}을 빼 주세요.";
+      E.product ??= "첫 댓글에 쓸 상품을 골라 주세요.";
+    }
+    if (!E.reply && c.reply.on && c.reply.texts.some(usesProduct)) {
+      E.reply = "답글에 상품 이름이 들어 있어요. 상품을 고르거나 {상품명}을 빼 주세요.";
+      E.product ??= "답글에 쓸 상품을 골라 주세요.";
+    }
+  }
+
+  // 틱톡 댓글 길이 — 넘으면 달 때 실패한다
+  if (ctx.platform === "TIKTOK") {
+    const max = TIKTOK_COMMENT_MAX_CHARS;
+    if (!E.first && c.first.on && charCount(renderText(c, c.first.text, sample)) > max) {
+      E.first = `틱톡 댓글은 ${max}자까지 달 수 있어요. 첫 댓글을 줄여 주세요.`;
+    }
+    if (!E.reply && c.reply.on && c.reply.texts.some((t) => charCount(renderText(c, t, sample)) > max)) {
+      E.reply = `틱톡 답글은 ${max}자까지 달 수 있어요. 긴 답글을 줄여 주세요.`;
+    }
+  }
+
   if (c.period.days < 1 || c.period.days > 90) E.period = "기간은 1~90일로 정해 주세요.";
   return E;
 }

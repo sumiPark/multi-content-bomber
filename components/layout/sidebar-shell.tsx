@@ -38,7 +38,7 @@ import { cn } from "@/lib/utils";
 // 60px 상단바(화면 이름 · 상태). 1024px 미만은 사이드바를 왼쪽에서 여는 260px 패널로.
 
 // count = 배포 관리 실패 건수, soon = 준비 중, new = 마지막으로 본 뒤 새 결과(파란 점)
-type BadgeKind = "count" | "soon" | "new" | "confirm";
+type BadgeKind = "count" | "soon" | "new" | "confirm" | "attention";
 
 // "새 결과" 점 — 그 화면을 마지막으로 연 시각을 이 브라우저에 기억한다(사람마다 · 기기마다).
 const SEEN_KEY = "mcb:analytics-seen-at";
@@ -130,7 +130,7 @@ const NAV_GROUPS: NavGroup[] = [
         icon: BellRing,
       },
       // 게시물 댓글 · DM 자동화(0062, 2026-11-27) — 게시물마다 첫 댓글 · 키워드 답글 · DM
-      { href: "/post-automations", label: "댓글 · DM 자동화", icon: MessageCircleReply },
+      { href: "/post-automations", label: "댓글 · DM 자동화", icon: MessageCircleReply, badgeKind: "attention" },
       {
         href: "/auto-reply",
         label: "DM 자동 응답",
@@ -198,6 +198,8 @@ interface SidebarShellProps {
   role: string | null;
   // 가장 최근 프로필 채점이 끝난 시각 — 분석 메뉴 "새 결과" 점
   analyticsUpdatedAt?: string | null;
+  // 댓글 · DM 자동화에서 사람이 볼 일(확인 필요 · 멈춤 · 실패) 수
+  automationAlertCount?: number;
   children: React.ReactNode;
 }
 
@@ -208,6 +210,7 @@ export function SidebarShell({
   orgName,
   role,
   analyticsUpdatedAt = null,
+  automationAlertCount = 0,
   children,
 }: SidebarShellProps) {
   const pathname = usePathname();
@@ -248,6 +251,14 @@ export function SidebarShell({
       return (
         <span aria-label={`상품 확인할 칸 ${confirmDueCount}개`} className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-warn px-1.5 text-xs leading-5 font-semibold text-white tabular-nums">
           {confirmDueCount > 99 ? "99+" : confirmDueCount}
+        </span>
+      );
+    }
+    if (item.badgeKind === "attention") {
+      if (automationAlertCount <= 0) return null;
+      return (
+        <span aria-label={`확인할 일 ${automationAlertCount}건`} className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-warn px-1.5 text-xs leading-5 font-semibold text-white tabular-nums">
+          {automationAlertCount > 99 ? "99+" : automationAlertCount}
         </span>
       );
     }

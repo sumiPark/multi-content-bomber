@@ -111,6 +111,20 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
     }
   }
 
+  // 발행에 붙은 댓글 · DM 자동화(콘텐츠 생성에서 켬) — 같은 조직 SELECT(RLS). 못 읽어도 목록은 그대로.
+  const jobIds = (rows ?? []).map((r) => r.id);
+  const automationByJob = new Map<string, { status: string; pausedReason: string | null }>();
+  if (jobIds.length) {
+    const { data: autos } = await supabase
+      .from("post_automations")
+      .select("publish_job_id, status, paused_reason")
+      .in("publish_job_id", jobIds)
+      .is("deleted_at", null);
+    for (const a of autos ?? []) {
+      if (a.publish_job_id) automationByJob.set(a.publish_job_id, { status: a.status, pausedReason: a.paused_reason });
+    }
+  }
+
   // 클라이언트로 넘길 형태로 평탄화.
   const postings = (rows ?? []).map((r) => {
     const thumbPath = contentThumbPath(r.contents);
@@ -142,6 +156,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
         // 연결 해제(0016)돼도 이력은 남는다 — 목록에서 "연결 해제됨"으로 표시.
         disconnected: r.social_accounts.disconnected_at !== null,
       },
+      automation: automationByJob.get(r.id) ?? null,
     };
   });
 

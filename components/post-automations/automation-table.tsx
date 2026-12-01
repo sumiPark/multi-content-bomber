@@ -111,9 +111,17 @@ export function AutomationTable({
                   ) : (
                     <Switch
                       checked={a.status === "ACTIVE"}
-                      disabled={!canManage || a.status === "WAITING" || busyId === a.id}
+                      // 게시물이 아직 없는 설정(발행 기다림 · 발행 실패 · 취소 · 틱톡 번호 없음)은 켜도 할 일이 없다
+                      // (예전에 그렇게 켜진 설정은 끌 수는 있게 둔다)
+                      disabled={!canManage || (!a.platformPostId && a.status !== "ACTIVE") || busyId === a.id}
                       onChange={(on) => onToggle(a, on)}
-                      label={a.status === "WAITING" ? "발행되면 시작해요" : "자동화 켜기"}
+                      label={
+                        a.status === "WAITING"
+                          ? "발행되면 시작해요"
+                          : !a.platformPostId
+                            ? "게시된 뒤 켤 수 있어요"
+                            : "자동화 켜기"
+                      }
                     />
                   )}
                 </td>

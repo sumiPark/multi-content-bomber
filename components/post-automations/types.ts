@@ -3,7 +3,8 @@ import type { ProductOption } from "@/app/(dashboard)/post-automations/actions";
 import type { AutomationConfig } from "@/lib/post-automations/config";
 
 export type AutomationStatus = "WAITING" | "ACTIVE" | "PAUSED" | "ENDED";
-export type PausedReason = "MANUAL" | "SOLDOUT" | "ACCOUNT" | "PUBLISH_FAILED";
+// PUBLISH_CANCELLED = 발행 취소 · 숨김, POST_UNKNOWN = 틱톡이 게시물 번호를 주지 않음 (0071)
+export type PausedReason = "MANUAL" | "SOLDOUT" | "ACCOUNT" | "PUBLISH_FAILED" | "PUBLISH_CANCELLED" | "POST_UNKNOWN";
 export type FirstCommentStatus = "NONE" | "PENDING" | "SENT" | "FAILED";
 export type AutomationSource = "MENU" | "WIZARD" | "SHOOT";
 
@@ -45,8 +46,18 @@ export interface AutomationView {
   firstStatus: FirstCommentStatus;
   firstAt: string | null;
   firstError: string | null;
+  /** 5분 점검이 댓글을 못 읽은 이유 · 처음 실패한 시각 (0071, 성공하면 비워진다) */
+  pollError: string | null;
+  pollErrorAt: string | null;
+  /** 점검 실패가 15분 넘게 이어져 알려야 하는지 — 서버 페이지가 정한다(화면이 그릴 때 시각을 읽지 않게) */
+  pollAlert: boolean;
   stats: AutomationStats;
 }
+
+/** 점검 실패를 알릴 만큼 이어졌는지 — 한두 번 실패(잠깐의 한도 등)는 다음 점검에서 풀리니 15분 넘게 이어질 때만 */
+export const POLL_ERROR_ALERT_MS = 15 * 60_000;
+export const pollErrorAlert = (a: Pick<AutomationView, "status" | "pollError" | "pollErrorAt">, now = Date.now()) =>
+  a.status === "ACTIVE" && !!a.pollError && !!a.pollErrorAt && now - new Date(a.pollErrorAt).getTime() > POLL_ERROR_ALERT_MS;
 
 export interface TemplateView {
   id: string;

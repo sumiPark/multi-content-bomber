@@ -84,6 +84,32 @@ async function fetchJobsByIds(ids: string[]): Promise<JobOwnership[]> {
   }));
 }
 
+// 발행에 붙은 댓글 · DM 자동화(0062) 상태를 발행과 같이 바꾼다 — 1분 점검(lib/post-publish.ts)도 맞추지만
+// 화면에서 바로 보이게 여기서 먼저. 실패해도 발행 처리는 그대로(점검이 다시 맞춘다).
+async function syncAutomations(
+  service: ReturnType<typeof createServiceClient>,
+  jobIds: string[],
+  to: "WAITING" | "CANCELLED",
+): Promise<void> {
+  if (jobIds.length === 0) return;
+  const q = service.from("post_automations");
+  const { error } =
+    to === "WAITING"
+      ? await q
+          .update({ status: "WAITING", paused_reason: null })
+          .in("publish_job_id", jobIds)
+          .eq("status", "PAUSED")
+          .in("paused_reason", ["PUBLISH_FAILED", "PUBLISH_CANCELLED"])
+          .is("deleted_at", null)
+      : await q
+          .update({ status: "PAUSED", paused_reason: "PUBLISH_CANCELLED" })
+          .in("publish_job_id", jobIds)
+          .eq("status", "WAITING")
+          .is("deleted_at", null);
+  if (error) console.error("[postings] 댓글 · DM 자동화 상태 맞추기 실패:", error.message);
+  else revalidatePath("/post-automations");
+}
+
 function filterByOrg<T extends { organization_id: string }>(
   rows: T[],
   organizationId: string,
@@ -138,6 +164,8 @@ export async function retryPostingsAction(
     status: "PENDING",
     message: "사용자 재시도 요청",
   });
+  // 발행 실패로 멈췄던 자동화는 다시 발행을 기다린다 — 게시되면 시작한다
+  await syncAutomations(service, ids, "WAITING");
 
   // DB row를 PENDING으로 되돌렸으니 곧 처리되어야 한다. GitHub Actions를 즉시 깨워
   // (repository_dispatch) 바로 재시도시킨다. 트리거 실패는 비치명적 — 다음 cron
@@ -197,6 +225,7 @@ export async function cancelPostingsAction(
     status: "CANCELLED",
     message: "사용자 발행 취소",
   });
+  await syncAutomations(service, cancelledIds, "CANCELLED");
 
   revalidatePath("/postings");
   return { ok: true, affected: cancelledIds.length };
@@ -226,6 +255,13 @@ export async function deletePostingsAction(
     })
     .in("id", ids);
   if (error) return { ok: false, error: error.message };
+
+  // 숨긴 예약 · 대기 발행은 워커가 올리지 않는다(claim RPC가 deleted_at을 뺀다) — 붙은 자동화도 발행 취소로 멈춘다
+  await syncAutomations(
+    service,
+    owned.filter((j) => j.status === "PENDING" || j.status === "RETRYING").map((j) => j.id),
+    "CANCELLED",
+  );
 
   revalidatePath("/postings");
   return { ok: true, affected: ids.length };

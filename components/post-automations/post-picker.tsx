@@ -4,10 +4,11 @@ import { useEffect, useState } from "react";
 import { ImageIcon, LoaderCircle, MessageCircle } from "lucide-react";
 import { listRecentPosts, type RecentPost } from "@/app/(dashboard)/post-automations/actions";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { PlatformIcon } from "@/components/ui/platform-icon";
 import { DialogHeader, DialogShell, MonthDay, captionTitle } from "./shared";
 
-// 게시물 고르기 — 계정의 최근 게시물 30개(인스타 조회). 켜진 게시물을 고르면 그 설정 수정으로 연다.
+// 게시물 고르기 — 인스타는 최근 30개씩(더 보기로 다음 30개), 유튜브 · 틱톡은 최근 50개. 켜진 게시물을 고르면 그 설정 수정으로 연다.
 export function PostPicker({
   open,
   accountId,
@@ -30,7 +31,7 @@ export function PostPicker({
       <DialogHeader
         icon={<PlatformIcon platform={platform} size={20} />}
         title="어떤 게시물에 켤까요?"
-        sub={yt ? `${accountName ?? ""} · 최근 영상 30개` : `@${(accountName ?? "").replace(/^@/, "")} · 최근 게시물 30개`}
+        sub={yt ? `${accountName ?? ""} · 최근 영상 50개` : `@${(accountName ?? "").replace(/^@/, "")} · 최근 게시물부터`}
         onClose={onClose}
       />
       {/* 열 때마다 새로 마운트돼 최신 목록을 다시 조회한다 */}
@@ -43,18 +44,36 @@ function PickerBody({ accountId, source, onPick }: { accountId: string; source: 
   const [posts, setPosts] = useState<RecentPost[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picking, setPicking] = useState<string | null>(null);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     listRecentPosts(accountId).then((r) => {
       if (cancelled) return;
-      if (r.ok) setPosts(r.posts);
-      else setError(r.error);
+      if (r.ok) {
+        setPosts(r.posts);
+        setCursor(r.nextCursor);
+      } else setError(r.error);
     });
     return () => {
       cancelled = true;
     };
   }, [accountId]);
+
+  function loadMore() {
+    if (!cursor || loadingMore) return;
+    setLoadingMore(true);
+    listRecentPosts(accountId, cursor).then((r) => {
+      setLoadingMore(false);
+      if (!r.ok) {
+        setError(r.error);
+        return;
+      }
+      setPosts((prev) => [...(prev ?? []), ...r.posts.filter((p) => !(prev ?? []).some((x) => x.id === p.id))]);
+      setCursor(r.nextCursor);
+    });
+  }
 
   async function pick(p: RecentPost) {
     setPicking(p.id);
@@ -94,7 +113,12 @@ function PickerBody({ accountId, source, onPick }: { accountId: string; source: 
                 ) : (
                   <ImageIcon className="size-8" />
                 )}
-                {p.automationId && <Badge variant="ok" className="absolute top-1.5 left-1.5">켜져 있음</Badge>}
+                {p.automationId &&
+                  (p.automationStatus === "ENDED" ? (
+                    <Badge variant="secondary" className="absolute top-1.5 left-1.5">기간 끝남</Badge>
+                  ) : (
+                    <Badge variant="ok" className="absolute top-1.5 left-1.5">설정 있음</Badge>
+                  ))}
                 {picking === p.id && (
                   <span className="absolute inset-0 grid place-items-center bg-card/70">
                     <LoaderCircle className="size-6 animate-spin text-primary" />
@@ -116,7 +140,15 @@ function PickerBody({ accountId, source, onPick }: { accountId: string; source: 
           ))}
         </div>
       )}
-      <p className="text-xs text-muted-foreground">켜져 있는 게시물을 고르면 설정 수정으로 열려요.</p>
+      {cursor && posts && (
+        <div className="text-center">
+          <Button variant="outline" size="sm" onClick={loadMore} disabled={loadingMore}>
+            {loadingMore && <LoaderCircle className="size-3.5 animate-spin" />}
+            더 보기
+          </Button>
+        </div>
+      )}
+      <p className="text-xs text-muted-foreground">설정이 있는 게시물을 고르면 설정 수정으로 열려요. 기간이 끝난 설정은 기간을 늘려 다시 쓸 수 있어요.</p>
     </div>
   );
 }

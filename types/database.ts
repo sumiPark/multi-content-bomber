@@ -1274,6 +1274,8 @@ export type Database = {
           first_comment_status: string
           id: string
           last_comment_count: number | null
+          last_poll_error: string | null
+          last_poll_error_at: string | null
           last_polled_at: string | null
           locked_at: string | null
           organization_id: string
@@ -1305,6 +1307,8 @@ export type Database = {
           first_comment_status?: string
           id?: string
           last_comment_count?: number | null
+          last_poll_error?: string | null
+          last_poll_error_at?: string | null
           last_polled_at?: string | null
           locked_at?: string | null
           organization_id: string
@@ -3755,6 +3759,21 @@ export type Database = {
           skipped: number
         }[]
       }
+      // 발행 상태와 어긋난 자동화 (0071, service_role 전용)
+      post_automation_publish_targets: {
+        Args: { p_limit?: number }
+        Returns: {
+          automation_id: string
+          automation_status: string
+          paused_reason: string | null
+          platform: string
+          config: Json
+          job_status: string | null
+          job_deleted: boolean | null
+          platform_post_id: string | null
+          platform_post_url: string | null
+        }[]
+      }
       claim_due_publish_jobs: {
         Args: {
           p_limit?: number
@@ -3791,6 +3810,8 @@ export type Database = {
       // 모아링크 (0063)
       moa_record_events: { Args: { p_rows: Json }; Returns: number }
       moa_rollup_day: { Args: { p_day: string }; Returns: undefined }
+      // 모아링크 공개 페이지 캐시 새로 고침 요청 (0072)
+      request_moa_cache_refresh: { Args: never; Returns: undefined }
     }
     Enums: {
       media_type: "VIDEO" | "IMAGE" | "TEXT"

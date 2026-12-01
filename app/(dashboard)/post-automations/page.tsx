@@ -13,6 +13,7 @@ import type {
   ProductView,
   TemplateView,
 } from "@/components/post-automations/types";
+import { pollErrorAlert } from "@/components/post-automations/types";
 import { getCurrentProfile, getServerSupabase, getSessionUser } from "@/lib/auth";
 import { configSchema, defaultConfig, type AutomationConfig } from "@/lib/post-automations/config";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -58,7 +59,7 @@ export default async function Page({ searchParams }: PageProps) {
     supabase
       .from("post_automations")
       .select(
-        "id, social_account_id, status, paused_reason, platform_post_id, post_permalink, post_caption, post_posted_at, starts_at, ends_at, created_at, product_id, publish_job_id, content_id, source, config, first_comment_status, first_comment_at, first_comment_error",
+        "id, social_account_id, status, paused_reason, platform_post_id, post_permalink, post_caption, post_posted_at, starts_at, ends_at, created_at, product_id, publish_job_id, content_id, source, config, first_comment_status, first_comment_at, first_comment_error, last_poll_error, last_poll_error_at",
       )
       .is("deleted_at", null)
       .order("created_at", { ascending: false }),
@@ -177,6 +178,9 @@ export default async function Page({ searchParams }: PageProps) {
     firstStatus: a.first_comment_status as FirstCommentStatus,
     firstAt: a.first_comment_at,
     firstError: a.first_comment_error,
+    pollError: a.last_poll_error,
+    pollErrorAt: a.last_poll_error_at,
+    pollAlert: pollErrorAlert({ status: a.status as AutomationStatus, pollError: a.last_poll_error, pollErrorAt: a.last_poll_error_at }),
     stats: stats.get(a.id) ?? emptyStats(),
   }));
 

@@ -14,11 +14,12 @@ export default async function DashboardLayout({
   // No user yet (e.g. mid-redirect from a protected page) — render bare.
   if (!user) return <>{children}</>;
 
-  const [failedJobCount, confirmDueCount, org, profileScoredAt] = await Promise.all([
+  const [failedJobCount, confirmDueCount, org, profileScoredAt, automationAlertCount] = await Promise.all([
     loadFailedJobCount(),
     loadConfirmDueCount(),
     loadOrganization(),
     loadProfileScoredAt(),
+    loadAutomationAlertCount(),
   ]);
 
   return (
@@ -29,6 +30,7 @@ export default async function DashboardLayout({
       orgName={org?.name ?? null}
       role={org?.role ?? null}
       analyticsUpdatedAt={profileScoredAt}
+      automationAlertCount={automationAlertCount}
     >
       {children}
     </SidebarShell>
@@ -67,6 +69,33 @@ async function loadFailedJobCount(): Promise<number> {
     .gte("created_at", new Date(Date.now() - 90 * 86_400_000).toISOString());
 
   return count ?? 0;
+}
+
+// 사이드바 "댓글 · DM 자동화" 뱃지 — 사람이 볼 일: DM이 갔는지 확인 필요 · 품절 · 연결 · 발행 실패 · 게시물 확인 안 됨으로 멈춤 ·
+// 첫 댓글 실패 · 15분 넘게 새 댓글을 못 읽음(0071). 사람이 끈 것 · 발행을 직접 취소한 것은 세지 않는다.
+// 연결 해제한 계정은 화면에 안 나와서 뺀다. 읽다 실패하면 뱃지 없음.
+async function loadAutomationAlertCount(): Promise<number> {
+  const profile = await getCurrentProfile();
+  if (!profile?.organization_id) return 0;
+  const supabase = await getServerSupabase();
+  const since = new Date(Date.now() - 15 * 60_000).toISOString();
+  const [autos, unknown] = await Promise.all([
+    supabase
+      .from("post_automations")
+      .select("id, social_accounts!inner(disconnected_at)", { count: "exact", head: true })
+      .is("deleted_at", null)
+      .is("social_accounts.disconnected_at", null)
+      .neq("status", "ENDED")
+      .or(
+        `and(status.eq.PAUSED,paused_reason.in.(SOLDOUT,ACCOUNT,PUBLISH_FAILED,POST_UNKNOWN)),first_comment_status.eq.FAILED,and(status.eq.ACTIVE,last_poll_error_at.lt.${since})`,
+      ),
+    supabase
+      .from("post_automation_events")
+      .select("id, social_accounts!inner(disconnected_at)", { count: "exact", head: true })
+      .eq("dm_status", "UNKNOWN")
+      .is("social_accounts.disconnected_at", null),
+  ]);
+  return (autos.count ?? 0) + (unknown.count ?? 0);
 }
 
 // 사이드바 "분석" 새 결과 점 — 가장 최근 프로필 채점이 끝난 시각(0034). 못 읽으면 점 없음.

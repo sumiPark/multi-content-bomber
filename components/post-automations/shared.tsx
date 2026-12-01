@@ -91,6 +91,8 @@ const PAUSED_LABEL: Record<string, string> = {
   SOLDOUT: "멈춤 · 품절",
   ACCOUNT: "멈춤 · 계정",
   PUBLISH_FAILED: "멈춤 · 발행 실패",
+  PUBLISH_CANCELLED: "멈춤 · 발행 취소",
+  POST_UNKNOWN: "멈춤 · 게시물 확인 안 됨",
 };
 
 export function StatusBadge({ a }: { a: Pick<AutomationView, "status" | "pausedReason"> }) {

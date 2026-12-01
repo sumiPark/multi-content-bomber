@@ -680,6 +680,10 @@ export function SettingsModal({
             )}
 
             <Hint>댓글이 달린 지 7일이 지나면 DM을 보낼 수 없어요.</Hint>
+            {/* 콘텐츠 생성은 자동화 칸에 같은 안내가 있다 */}
+            {!wizard && (
+              <Hint>인포크링크 같은 다른 서비스의 자동 DM이 이 게시물에도 켜져 있으면 같은 댓글에 두 번 반응해요. 한쪽만 켜 주세요.</Hint>
+            )}
 
             {product?.soldOut && (
               <TextField
@@ -691,7 +695,7 @@ export function SettingsModal({
                 placeholder="비워 두면 품절인 동안 멈춰요"
               />
             )}
-            {product?.soldOut && <Hint className="-mt-2">상품이 품절인 동안 위 DM 대신 이 문구를 보내요. 비워 두면 자동화를 멈추고 알려요.</Hint>}
+            {product?.soldOut && <Hint className="-mt-2">상품이 품절인 동안 위 DM 대신 이 문구를 보내요. 비워 두면 자동화를 멈추고 알려요. 다시 판매되면 이어서 진행해요.</Hint>}
           </Section>
           )}
 

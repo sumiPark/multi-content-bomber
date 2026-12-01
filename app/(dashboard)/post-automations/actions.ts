@@ -24,6 +24,7 @@ import {
   parseConfig,
   postFirstComment,
   processEvent,
+  resumeAutomation,
   syncButtonLinks,
   type AutomationRow,
 } from "@/lib/post-automations/server";
@@ -118,11 +119,17 @@ export interface RecentPost {
   mediaType: string;
   /** 이미 켜진(지우지 않은) 설정 — 고르면 수정으로 연다 */
   automationId: string | null;
+  /** 그 설정의 상태 — 기간이 끝난 것은 "기간 끝남"으로 보여 준다 */
+  automationStatus: string | null;
   /** MCB에서 올린 게시물이면 연결된 상품 (미리 골라 둔다) */
   productId: string | null;
 }
 
-export async function listRecentPosts(socialAccountId: string): Promise<ActionResult<{ posts: RecentPost[] }>> {
+// 한 번에 30개. 인스타는 "더 보기"로 다음 쪽(cursor)을 읽고, 유튜브 · 틱톡은 처음부터 50개를 읽는다(쪽 나눔 없음).
+export async function listRecentPosts(
+  socialAccountId: string,
+  cursor: string | null = null,
+): Promise<ActionResult<{ posts: RecentPost[]; nextCursor: string | null }>> {
   const auth = await authorize();
   if ("error" in auth) return { ok: false, error: auth.error };
   const service = createServiceClient();
@@ -133,11 +140,12 @@ export async function listRecentPosts(socialAccountId: string): Promise<ActionRe
     return { ok: false, error: "계정 연결이 끊겼어요. 계정 연동에서 다시 연결해 주세요." };
   }
   try {
-    let items: Array<Omit<RecentPost, "automationId" | "productId">>;
+    let items: Array<Omit<RecentPost, "automationId" | "automationStatus" | "productId">>;
+    let nextCursor: string | null = null;
     if (account.platform === "YOUTUBE") {
       // 유튜브 토큰은 1시간짜리 — 엔진과 같은 방식으로 갱신해서 쓴다
       const auth2 = await loadAccount(service, account.id);
-      const videos = await listRecentVideos(auth2.token, 30);
+      const videos = await listRecentVideos(auth2.token, 50);
       items = videos.map((v) => ({
         id: v.id,
         caption: v.title,
@@ -150,7 +158,7 @@ export async function listRecentPosts(socialAccountId: string): Promise<ActionRe
     } else if (account.platform === "TIKTOK") {
       // 틱톡 토큰은 하루짜리 — 엔진과 같은 방식으로 갱신해서 쓴다
       const auth2 = await loadAccount(service, account.id);
-      const videos = await listTikTokVideos(auth2.token, account.platform_account_id, ["item_id", "create_time", "thumbnail_url", "share_url", "caption", "comments"], 30);
+      const videos = await listTikTokVideos(auth2.token, account.platform_account_id, ["item_id", "create_time", "thumbnail_url", "share_url", "caption", "comments"], 50);
       items = videos.map((v) => ({
         id: String(v.item_id),
         caption: v.caption ?? null,
@@ -162,11 +170,13 @@ export async function listRecentPosts(socialAccountId: string): Promise<ActionRe
       }));
     } else {
       const token = decryptToken(account.access_token_encrypted);
-      items = (await listInstagramMedia(token, { limit: 30 })).items;
+      const page = await listInstagramMedia(token, { limit: 30, after: cursor });
+      items = page.items;
+      nextCursor = page.nextCursor;
     }
     const ids = items.map((m) => m.id);
     const [{ data: autos }, { data: jobs }] = await Promise.all([
-      service.from("post_automations").select("id, platform_post_id").eq("social_account_id", account.id).is("deleted_at", null).in("platform_post_id", ids),
+      service.from("post_automations").select("id, status, platform_post_id").eq("social_account_id", account.id).is("deleted_at", null).in("platform_post_id", ids),
       service.from("publish_jobs").select("platform_post_id, content_id").eq("social_account_id", account.id).in("platform_post_id", ids),
     ]);
     const contentIds = [...new Set((jobs ?? []).map((j) => j.content_id).filter((x): x is string => !!x))];
@@ -175,10 +185,11 @@ export async function listRecentPosts(socialAccountId: string): Promise<ActionRe
       const { data: plans } = await service.from("content_plans").select("content_id, product_id").in("content_id", contentIds);
       for (const p of plans ?? []) if (p.content_id && p.product_id) productByContent.set(p.content_id, p.product_id);
     }
-    const autoByPost = new Map((autos ?? []).map((a) => [a.platform_post_id, a.id]));
+    const autoByPost = new Map((autos ?? []).map((a) => [a.platform_post_id, a]));
     const contentByPost = new Map((jobs ?? []).map((j) => [j.platform_post_id, j.content_id]));
     return {
       ok: true,
+      nextCursor,
       posts: items.map((m) => {
         const contentId = contentByPost.get(m.id) ?? null;
         return {
@@ -189,7 +200,8 @@ export async function listRecentPosts(socialAccountId: string): Promise<ActionRe
           timestamp: m.timestamp,
           commentsCount: m.commentsCount,
           mediaType: m.mediaType,
-          automationId: autoByPost.get(m.id) ?? null,
+          automationId: autoByPost.get(m.id)?.id ?? null,
+          automationStatus: autoByPost.get(m.id)?.status ?? null,
           productId: contentId ? (productByContent.get(contentId) ?? null) : null,
         };
       }),
@@ -208,7 +220,29 @@ export interface ProductOption {
   url: string;
   soldOut: boolean;
   image: string | null;
+  /** 몰 · 몰 상품 번호 — 콘텐츠 생성에서 모아링크 상품과 같은지 맞춰 본다 */
+  shop?: string;
+  shopProductId?: number;
 }
+
+const PRODUCT_COLS = "id, name, url, stock_status, represent_image_url, shop_code, shop_product_id";
+const toOption = (p: {
+  id: string;
+  name: string;
+  url: string;
+  stock_status: string;
+  represent_image_url: string | null;
+  shop_code: string;
+  shop_product_id: number;
+}): ProductOption => ({
+  id: p.id,
+  name: p.name,
+  url: p.url,
+  soldOut: p.stock_status !== "available",
+  image: p.represent_image_url,
+  shop: p.shop_code,
+  shopProductId: p.shop_product_id,
+});
 
 export async function searchProductsForAutomation(query: string): Promise<ActionResult<{ products: ProductOption[] }>> {
   const auth = await authorizeRead();
@@ -218,16 +252,13 @@ export async function searchProductsForAutomation(query: string): Promise<Action
   const service = createServiceClient();
   const { data, error } = await service
     .from("products")
-    .select("id, name, url, stock_status, represent_image_url")
+    .select(PRODUCT_COLS)
     .eq("excluded", false)
     .ilike("name", `%${q}%`)
     .order("last_seen_at", { ascending: false })
     .limit(20);
   if (error) return { ok: false, error: error.message };
-  return {
-    ok: true,
-    products: (data ?? []).map((p) => ({ id: p.id, name: p.name, url: p.url, soldOut: p.stock_status !== "available", image: p.represent_image_url })),
-  };
+  return { ok: true, products: (data ?? []).map(toOption) };
 }
 
 // 게시물 고르기에서 MCB로 올린 게시물이면 연결된 상품을 미리 골라 둔다 — id로 읽기 (화면 추가분)
@@ -237,12 +268,29 @@ export async function getProductsForAutomation(ids: string[]): Promise<ActionRes
   const list = [...new Set(ids)].filter((id) => z.string().uuid().safeParse(id).success).slice(0, 50);
   if (!list.length) return { ok: true, products: [] };
   const service = createServiceClient();
-  const { data, error } = await service.from("products").select("id, name, url, stock_status, represent_image_url").in("id", list);
+  const { data, error } = await service.from("products").select(PRODUCT_COLS).in("id", list);
   if (error) return { ok: false, error: error.message };
-  return {
-    ok: true,
-    products: (data ?? []).map((p) => ({ id: p.id, name: p.name, url: p.url, soldOut: p.stock_status !== "available", image: p.represent_image_url })),
-  };
+  return { ok: true, products: (data ?? []).map(toOption) };
+}
+
+// 콘텐츠 생성 — 모아링크 칸에 고른 상품(몰 · 몰 상품 번호)을 자동화 설정의 상품으로 미리 채운다
+export async function findAutomationProductByShop(
+  items: Array<{ shop: string; productId: number }>,
+): Promise<ActionResult<{ products: ProductOption[] }>> {
+  const auth = await authorizeRead();
+  if ("error" in auth) return { ok: false, error: auth.error };
+  const list = items.filter((i) => /^[a-z]{1,10}$/.test(i.shop) && Number.isInteger(i.productId)).slice(0, 10);
+  if (!list.length) return { ok: true, products: [] };
+  const service = createServiceClient();
+  const { data, error } = await service
+    .from("products")
+    .select(PRODUCT_COLS)
+    .in("shop_product_id", [...new Set(list.map((i) => i.productId))]);
+  if (error) return { ok: false, error: error.message };
+  const rows = (data ?? []).filter((p) => list.some((i) => i.shop === p.shop_code && i.productId === p.shop_product_id));
+  // 모아링크 칸에 고른 순서대로
+  const order = (p: { shop_code: string; shop_product_id: number }) => list.findIndex((i) => i.shop === p.shop_code && i.productId === p.shop_product_id);
+  return { ok: true, products: rows.sort((a, b) => order(a) - order(b)).map(toOption) };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -297,7 +345,8 @@ export async function saveAutomation(input: SaveAutomationInput): Promise<Action
       .update({
         config: config as unknown as AutomationRow["config"],
         product_id: v.productId,
-        ends_at: existing.status === "WAITING" ? null : new Date(start.getTime() + config.period.days * DAY_MS).toISOString(),
+        // 게시물이 아직 없으면(발행 기다림 · 발행 실패 · 취소) 기간은 게시된 때부터 센다
+        ends_at: !existing.platform_post_id ? null : new Date(start.getTime() + config.period.days * DAY_MS).toISOString(),
         // 기간을 늘려 끝난 설정이 다시 살아나면 진행 중으로
         ...(existing.status === "ENDED" && start.getTime() + config.period.days * DAY_MS > Date.now() ? { status: "ACTIVE", paused_reason: null } : {}),
         // 품절로 멈췄는데 안내 문구를 넣었거나 상품을 바꿨으면 다시 진행
@@ -384,6 +433,16 @@ export async function setAutomationActive(id: string, on: boolean): Promise<Acti
   if (a.status === "WAITING") return { ok: false, error: "발행을 기다리는 설정이에요. 발행되면 시작해요." };
 
   if (on) {
+    // 게시물이 없는 설정(발행 실패 · 취소 · 틱톡 번호 없음)은 켜도 할 일이 없다 — 다시 발행하거나 게시물을 골라 새로 켠다
+    if (!a.platform_post_id) {
+      return {
+        ok: false,
+        error:
+          a.paused_reason === "POST_UNKNOWN"
+            ? "틱톡에서 게시물 번호를 받지 못했어요. 게시물에 켜기에서 이 영상을 골라 새로 켜 주세요."
+            : "아직 게시되지 않은 설정이에요. 배포 관리에서 다시 시도하면 게시된 뒤 시작해요.",
+      };
+    }
     if (a.ends_at && new Date(a.ends_at).getTime() <= Date.now()) {
       return { ok: false, error: "기간이 끝났어요. 설정에서 기간을 늘려 주세요." };
     }
@@ -392,18 +451,11 @@ export async function setAutomationActive(id: string, on: boolean): Promise<Acti
     if (cfg.dm.on && product?.soldOut && !cfg.dm.soldout.trim()) {
       return { ok: false, error: "상품이 품절이라 켤 수 없어요. 품절 안내 문구를 넣거나 상품을 바꿔 주세요." };
     }
-    // 끈 동안 늘어난 댓글을 다시 훑게 댓글 수 기억을 지운다(7일 안이면 이어서 처리)
-    const { error } = await service
-      .from("post_automations")
-      .update({ status: "ACTIVE", paused_reason: null, last_comment_count: null, last_polled_at: null })
-      .eq("id", a.id);
-    if (error) return { ok: false, error: error.message };
-    // 미뤄 둔 기록을 바로 보낼 차례로
-    await service
-      .from("post_automation_events")
-      .update({ next_attempt_at: new Date().toISOString() })
-      .eq("automation_id", a.id)
-      .or("dm_status.eq.PENDING,reply_status.eq.PENDING");
+    try {
+      await resumeAutomation(service, a.id);
+    } catch (err) {
+      return { ok: false, error: toMessage(err) };
+    }
   } else {
     const { error } = await service.from("post_automations").update({ status: "PAUSED", paused_reason: "MANUAL" }).eq("id", a.id);
     if (error) return { ok: false, error: error.message };
@@ -471,6 +523,51 @@ export async function resolveUnknownEvent(eventId: string, how: "MARKED_SENT" | 
     await service.from("post_automation_events").update(resolved).eq("id", ev.id);
     result = await processEvent(service, ev.id, { force: true });
   }
+  revalidatePath(PATH);
+  return { ok: true, result };
+}
+
+// 실패한 DM · 답글 다시 보내기 — 실패는 보내지 못한 것이 확인된 건이라 두 번 갈 걱정이 없다.
+// (보내는 도중 끊긴 답글만 달렸는지 모르는 채로 실패가 된다 — 화면이 먼저 확인하라고 안내한다.)
+// 두 단계의 버튼 DM 실패는 고객이 버튼을 다시 눌러야 보낼 수 있어 여기서 다루지 않는다.
+export async function retryFailedEvent(eventId: string): Promise<ActionResult<{ result: string }>> {
+  const auth = await authorize();
+  if ("error" in auth) return { ok: false, error: auth.error };
+  const service = createServiceClient();
+  const { data: ev } = await service.from("post_automation_events").select("*").eq("id", eventId).maybeSingle();
+  if (!ev || ev.organization_id !== auth.organizationId) return { ok: false, error: "기록을 찾을 수 없어요." };
+  const dmFailed = ev.dm_status === "FAILED";
+  const replyFailed = ev.reply_status === "FAILED";
+  if (!dmFailed && !replyFailed) return { ok: false, error: "다시 보낼 실패 건이 없어요." };
+  if (dmFailed && ev.commented_at && Date.now() - new Date(ev.commented_at).getTime() > 7 * DAY_MS) {
+    return { ok: false, error: "댓글이 달리고 7일이 지나 DM을 다시 보낼 수 없어요." };
+  }
+  const { data: a } = await service.from("post_automations").select("status, deleted_at, ends_at").eq("id", ev.automation_id).maybeSingle();
+  if (!a || a.deleted_at) return { ok: false, error: "지운 설정의 기록이에요." };
+  if (a.status === "ENDED" || (a.ends_at && new Date(a.ends_at).getTime() <= Date.now())) {
+    return { ok: false, error: "기간이 끝난 설정이에요. 설정에서 기간을 늘린 뒤 다시 보내 주세요." };
+  }
+
+  const { error } = await service
+    .from("post_automation_events")
+    .update({
+      ...(dmFailed ? { dm_status: "PENDING", dm_error: null, attempts: 0 } : {}),
+      // DM을 다시 보내면 답글은 DM 성공 뒤에 정해진다 — DM 실패로 건너뛴 답글도 그때 다시
+      ...(replyFailed ? { reply_status: "PENDING", reply_error: null } : {}),
+      next_attempt_at: new Date().toISOString(),
+      locked_at: null,
+    })
+    .eq("id", ev.id);
+  if (error) {
+    // 같은 게시물에서 이 사람이 이미 DM을 받았거나 받는 중 (one_dm_per_person)
+    if (error.code === "23505") return { ok: false, error: "이 사람은 이 게시물에서 이미 DM을 받았어요." };
+    return { ok: false, error: error.message };
+  }
+  if (a.status !== "ACTIVE") {
+    revalidatePath(PATH);
+    return { ok: true, result: "자동화가 꺼져 있어요. 다시 켜면 보내요." };
+  }
+  const result = await processEvent(service, ev.id);
   revalidatePath(PATH);
   return { ok: true, result };
 }
