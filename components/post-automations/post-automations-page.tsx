@@ -22,7 +22,6 @@ import {
   setAutomationActive,
   type RecentPost,
 } from "@/app/(dashboard)/post-automations/actions";
-import { AccountTabs } from "@/components/shoot/account-tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -33,7 +32,8 @@ import { AutomationTable } from "./automation-table";
 import { PostPicker } from "./post-picker";
 import { SettingsModal, type SettingsTarget } from "./settings-modal";
 import { captionTitle, templateSummary } from "./shared";
-import { PLATFORM_NAME, accountLabel, type AccountView, type AutomationView, type ProductView, type TemplateView } from "./types";
+import { AccountPicker } from "./account-picker";
+import { PLATFORM_NAME, type AccountView, type AutomationView, type ProductView, type TemplateView } from "./types";
 
 type Tab = "live" | "ended" | "tpl";
 
@@ -172,16 +172,7 @@ export function PostAutomationsPage({
         </div>
       ) : (
         <>
-          <AccountTabs
-            label="계정"
-            active={selectedAccountId ?? ""}
-            tabs={accounts.map((a) => ({
-              key: a.id,
-              label: a.platform === "INSTAGRAM" ? accountLabel(a.platform, a.name) : `${PLATFORM_NAME[a.platform]} · ${accountLabel(a.platform, a.name)}`,
-              count: a.liveCount,
-              href: `/post-automations?account=${a.id}`,
-            }))}
-          />
+          <AccountPicker accounts={accounts} selectedAccountId={selectedAccountId} />
 
           {account && account.isActive && account.needsCommentScope && (
             <Note tone="warn" icon={<Unplug className="size-[18px]" />}>

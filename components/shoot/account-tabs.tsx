@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 
@@ -10,7 +11,21 @@ export interface AccountTab {
   href: string;
 }
 
-export function AccountTabs({ tabs, active, label }: { tabs: AccountTab[]; active: string; label: string }) {
+export function AccountTabs({
+  tabs,
+  active,
+  label,
+  icon,
+  extra,
+}: {
+  tabs: AccountTab[];
+  active: string;
+  label: string;
+  /** 탭 이름 앞 아이콘(키별) — 댓글 · DM 자동화의 플랫폼 탭 */
+  icon?: (key: string) => ReactNode;
+  /** 탭 줄 끝에 붙는 칸 — 댓글 · DM 자동화의 "다시 연결 필요" 펼치기 */
+  extra?: ReactNode;
+}) {
   return (
     <nav className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0" aria-label={label}>
       <div className="inline-flex rounded-lg border bg-surface-2 p-1">
@@ -24,10 +39,12 @@ export function AccountTabs({ tabs, active, label }: { tabs: AccountTab[]; activ
               active === t.key ? "bg-card font-semibold text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
             )}
           >
+            {icon?.(t.key)}
             {t.label}
             <span className={cn("text-xs font-medium tabular-nums", active === t.key ? "text-primary" : "text-muted-foreground")}>{t.count}</span>
           </Link>
         ))}
+        {extra}
       </div>
     </nav>
   );
