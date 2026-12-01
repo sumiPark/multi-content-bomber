@@ -2,7 +2,6 @@
 
 import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   Bookmark,
   CircleHelp,
@@ -52,7 +51,6 @@ export function PostAutomationsPage({
   templates: TemplateView[];
   products: Record<string, ProductView>;
 }) {
-  const router = useRouter();
   const [tab, setTab] = useState<Tab>("live");
   const [drawer, setDrawer] = useState<{ id: string; filter: EventFilter } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -94,7 +92,6 @@ export function PostAutomationsPage({
         return;
       }
       toast(on ? "켰어요. 꺼져 있던 동안 달린 댓글은 7일 안이면 이어서 처리해요." : "껐어요. 대기 중인 발송도 멈췄어요.");
-      router.refresh();
     });
   }
 
@@ -108,7 +105,6 @@ export function PostAutomationsPage({
         return;
       }
       toast("첫 댓글을 달았어요.");
-      router.refresh();
     });
   }
 
@@ -138,7 +134,6 @@ export function PostAutomationsPage({
         return;
       }
       toast("템플릿을 지웠어요. 이미 켠 게시물에는 영향이 없어요.");
-      router.refresh();
     });
   }
 
@@ -334,10 +329,7 @@ export function PostAutomationsPage({
           onClose={() => setDrawer(null)}
           onEdit={() => openEdit(drawerItem)}
           onToggle={(on) => toggle(drawerItem, on)}
-          onDeleted={() => {
-            setDrawer(null);
-            router.refresh();
-          }}
+          onDeleted={() => setDrawer(null)}
         />
       )}
 
@@ -364,7 +356,6 @@ export function PostAutomationsPage({
           onSaved={() => {
             setSettings(null);
             setTab("live");
-            router.refresh();
           }}
         />
       )}

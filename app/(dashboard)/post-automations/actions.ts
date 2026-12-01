@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { z } from "zod";
+import { getCurrentProfile, getSessionUser } from "@/lib/auth";
 import { decryptToken } from "@/lib/crypto";
 import { InstagramApiError, listInstagramMedia } from "@/lib/platforms/instagram-comments";
 import { subscribeAccountWebhooks } from "@/lib/platforms/instagram-messages";
@@ -50,6 +51,19 @@ async function authorize(): Promise<Auth | { error: string }> {
   } = await supabase.auth.getUser();
   if (!user) return { error: "로그인이 필요해요." };
   const { data: profile } = await supabase.from("profiles").select("organization_id, role").eq("id", user.id).maybeSingle();
+  if (!profile?.organization_id) return { error: "소속된 조직이 없어요." };
+  if (profile.role !== "ADMIN" && profile.role !== "MANAGER") {
+    return { error: "댓글 · DM 자동화 설정은 관리자 · 매니저만 바꿀 수 있어요." };
+  }
+  return { userId: user.id, organizationId: profile.organization_id };
+}
+
+// 상품 찾기처럼 글자를 칠 때마다 부르는 읽기 전용 액션용 — 로그인 확인을 getSessionUser(토큰 안의 값 확인)로 해
+// Auth 서버 왕복을 줄인다. 저장 · 켜기 · 끄기 같은 쓰기는 위 authorize(Auth 서버 확인)를 그대로 쓴다.
+async function authorizeRead(): Promise<Auth | { error: string }> {
+  const user = await getSessionUser();
+  if (!user) return { error: "로그인이 필요해요." };
+  const profile = await getCurrentProfile();
   if (!profile?.organization_id) return { error: "소속된 조직이 없어요." };
   if (profile.role !== "ADMIN" && profile.role !== "MANAGER") {
     return { error: "댓글 · DM 자동화 설정은 관리자 · 매니저만 바꿀 수 있어요." };
@@ -197,7 +211,7 @@ export interface ProductOption {
 }
 
 export async function searchProductsForAutomation(query: string): Promise<ActionResult<{ products: ProductOption[] }>> {
-  const auth = await authorize();
+  const auth = await authorizeRead();
   if ("error" in auth) return { ok: false, error: auth.error };
   const q = query.trim().replace(/[%_,()]/g, " ").trim();
   if (q.length < 1) return { ok: true, products: [] };
@@ -218,7 +232,7 @@ export async function searchProductsForAutomation(query: string): Promise<Action
 
 // 게시물 고르기에서 MCB로 올린 게시물이면 연결된 상품을 미리 골라 둔다 — id로 읽기 (화면 추가분)
 export async function getProductsForAutomation(ids: string[]): Promise<ActionResult<{ products: ProductOption[] }>> {
-  const auth = await authorize();
+  const auth = await authorizeRead();
   if ("error" in auth) return { ok: false, error: auth.error };
   const list = [...new Set(ids)].filter((id) => z.string().uuid().safeParse(id).success).slice(0, 50);
   if (!list.length) return { ok: true, products: [] };

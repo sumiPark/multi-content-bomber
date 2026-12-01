@@ -349,7 +349,8 @@ export function SettingsModal({
       setTplName(null);
       setFormError(null);
       setNotice('템플릿으로 저장했어요. 다음에 "무엇을 할까요?" 아래에 나와요.');
-      router.refresh();
+      // 자동화 화면은 액션의 revalidatePath 응답이 화면을 새로 그린다. 콘텐츠 생성 마법사(/upload)는 그 경로가 아니라 직접 새로 고친다.
+      if (target.mode === "wizard") router.refresh();
     });
   }
 

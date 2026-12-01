@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import {
   CircleCheck,
   CircleHelp,
@@ -75,7 +74,6 @@ export function AutomationDrawer({
   onToggle: (on: boolean) => void;
   onDeleted: () => void;
 }) {
-  const router = useRouter();
   const c = a.config;
   const [filter, setFilter] = useState<EventFilter>(initialFilter);
   // 받아 온 기록 — 어떤 거르기 · 다시 읽기 차례의 것인지(key)를 같이 둬서, 바뀌면 그 자리에서 "불러오는 중"이 된다
@@ -149,7 +147,6 @@ export function AutomationDrawer({
       else if (r.result === "보냄") toast("다시 보냈어요.");
       else toast(`다시 보내지 못했어요: ${r.result}`, "risk");
       setReload((n) => n + 1);
-      router.refresh();
     });
   }
 
