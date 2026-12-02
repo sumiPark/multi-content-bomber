@@ -182,9 +182,17 @@ export function BlockList({
   const main = page.blocks.filter((b) => !b.inAutoSection && !inGroup(b)).sort(byPosition);
   const childrenOf = (groupId: string) => page.blocks.filter((b) => b.groupId === groupId && !b.inAutoSection).sort(byPosition);
   // 서버에서 목록이 바뀌면(추가 · 삭제 · 저장 후 새로고침) 끌기 순서를 다시 맞춘다 — 메인과 그룹마다
-  const listKey = [main.map((b) => b.id).join(","), ...groupBlocks.map((g) => `${g.id}:${childrenOf(g.id).map((c) => c.id).join(",")}`)].join("|");
+  // "최근 소개한 상품" 구역 카드 — 고정 먼저, 그다음 최근 소개 순(끌어서 놓은 자리가 아니라 이 순서로 정해진다)
+  const auto = page.blocks
+    .filter((b) => b.inAutoSection)
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || Date.parse(b.surfacedAt) - Date.parse(a.surfacedAt));
+  const listKey = [
+    main.map((b) => b.id).join(","),
+    `auto:${auto.map((b) => b.id).join(",")}`,
+    ...groupBlocks.map((g) => `${g.id}:${childrenOf(g.id).map((c) => c.id).join(",")}`),
+  ].join("|");
   const freshOrders = () => {
-    const o: Record<string, string[]> = { main: main.map((b) => b.id) };
+    const o: Record<string, string[]> = { main: main.map((b) => b.id), auto: auto.map((b) => b.id) };
     for (const g of groupBlocks) o[g.id] = childrenOf(g.id).map((c) => c.id);
     return o;
   };
@@ -196,9 +204,6 @@ export function BlockList({
   }
   const byId = new Map(page.blocks.map((b) => [b.id, b]));
 
-  const auto = page.blocks
-    .filter((b) => b.inAutoSection)
-    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || Date.parse(b.surfacedAt) - Date.parse(a.surfacedAt));
   // 상한을 넘어 안 보이는 카드 (고정 제외, 켜져 있고 판매 상태로 숨지 않은 것 기준)
   let shownUnpinned = 0;
   const pinnedCount = auto.filter((b) => b.pinned && b.enabled).length;
@@ -269,6 +274,15 @@ export function BlockList({
         }
       }
     }
+    // "최근 소개한 상품" 구역 — 상품 카드만. 순서는 정할 수 없어서 맨 아래(사용자 결정), 원래 구역 카드는 제자리
+    if (!isGroup && byId.get(id)?.kind === "PRODUCT") {
+      const head = q("[data-auto-head]");
+      const box = q("[data-auto-box]");
+      if (head && box && y >= mid(head) && y <= box.getBoundingClientRect().bottom) {
+        const list = o.auto ?? [];
+        return { parent: "auto", index: list.includes(id) ? list.indexOf(id) : list.length };
+      }
+    }
     let index = 0;
     for (const m of (o.main ?? []).filter((x) => x !== id)) {
       const el = q(`[data-main-item="${m}"]`);
@@ -281,19 +295,44 @@ export function BlockList({
   const commitDrag = (id: string, origin: Orders, final: Orders) => {
     const from = parentOf(origin, id);
     const to = parentOf(final, id);
-    if (from === to && (origin[to] ?? []).join(",") === (final[to] ?? []).join(",")) return;
+    if (from === to && (to === "auto" || (origin[to] ?? []).join(",") === (final[to] ?? []).join(","))) return;
+    // 구역 맨 아래에 넣으면 개수 상한을 넘어 방문자에게 안 보일 수 있다 — 넣을 때 알린다
+    const b = byId.get(id);
+    const hiddenByLimit =
+      to === "auto" &&
+      !!b?.enabled &&
+      auto.filter((a) => !a.pinned && a.enabled && saleDisplay(a.product?.landingStatus ?? null, page.hideSoldOut).kind !== "hidden").length + 1 >
+        Math.max(0, page.autoLimit - pinnedCount);
     start(async () => {
       const res =
         from === to
           ? await reorderBlocks({ pageId: page.id, blockIds: final[to] ?? [] })
-          : await moveBlock({ blockId: id, groupId: to === "main" ? null : to, orderIds: final[to] ?? [] });
+          : to === "auto"
+            ? await moveBlock({ blockId: id, groupId: null, toAuto: true, orderIds: [] })
+            : await moveBlock({ blockId: id, groupId: to === "main" ? null : to, orderIds: final[to] ?? [] });
       if (!res.ok) {
         setLive(origin);
         toast(res.error, "risk");
         return;
       }
+      if (to === "auto") {
+        return toast(
+          hiddenByLimit
+            ? `최근 소개한 상품 맨 아래에 넣었어요. 구역 개수 상한(고정 외 ${page.autoLimit}개)을 넘어 방문자에게는 안 보여요. 맨 위 고정을 누르면 보여요.`
+            : "최근 소개한 상품 맨 아래에 넣었어요.",
+          hiddenByLimit ? "risk" : "ok",
+        );
+      }
       const group = to === "main" ? null : byId.get(to);
-      toast(from === to ? "순서를 저장했어요." : group ? `“${blockName(group)}” 그룹에 넣었어요.` : "그룹 밖으로 꺼냈어요.");
+      toast(
+        from === to
+          ? "순서를 저장했어요."
+          : group
+            ? `“${blockName(group)}” 그룹에 넣었어요.`
+            : from === "auto"
+              ? "최근 소개한 상품 구역 밖으로 꺼냈어요."
+              : "그룹 밖으로 꺼냈어요.",
+      );
     });
   };
 
@@ -570,12 +609,13 @@ export function BlockList({
   };
 
   const mainIds = orders.main ?? [];
+  const autoIds = orders.auto ?? [];
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          위에서부터 페이지에 보이는 순서예요. 손잡이를 끌어 순서를 바꾸거나 그룹 상자 안 · 밖으로 옮기면 바로 저장돼요.
+          위에서부터 페이지에 보이는 순서예요. 손잡이를 끌어 순서를 바꾸거나 그룹 · 최근 소개한 상품 구역 안 · 밖으로 옮기면 바로 저장돼요.
         </p>
         {canManage && (
           <div className="relative">
@@ -599,10 +639,23 @@ export function BlockList({
             <div key={id} data-main-item={id} className={cn("bg-card first:rounded-t-lg last:rounded-b-lg", lifted(id))}>
               {
                 <>
-                  {b.kind === "GROUP" ? <div data-group-head={b.id}>{row(b, grip(b))}</div> : row(b, grip(b))}
+                  {b.kind === "GROUP" ? (
+                    <div data-group-head={b.id}>{row(b, grip(b))}</div>
+                  ) : b.kind === "AUTO_SECTION" ? (
+                    <div data-auto-head>{row(b, grip(b))}</div>
+                  ) : (
+                    row(b, grip(b))
+                  )}
                   {b.kind === "GROUP" && groupBox(b)}
                   {b.kind === "AUTO_SECTION" && (
-                    <div className="mx-3 mb-3 rounded-md border border-dashed bg-surface-2/60">
+                    <div
+                      data-auto-box
+                      className={cn(
+                        "mx-3 mb-3 rounded-md border border-dashed bg-surface-2/60 transition-colors",
+                        // 다른 곳의 상품 카드를 끌어 이 구역에 놓으려는 중
+                        !!dragId && !byId.get(dragId)?.inAutoSection && autoIds.includes(dragId) && "border-primary bg-primary/5",
+                      )}
+                    >
                       {pendingLinks.length > 0 && (
                         <div className="divide-y border-b">
                           {pendingLinks.map((l) => (
@@ -649,19 +702,27 @@ export function BlockList({
                           ))}
                         </div>
                       )}
-                      {auto.length === 0 && pendingLinks.length > 0 ? null : auto.length === 0 ? (
+                      {autoIds.length === 0 && pendingLinks.length > 0 ? null : autoIds.length === 0 ? (
                         <p className="px-3 py-4 text-center text-xs text-muted-foreground">
-                          아직 상품이 없어요. 콘텐츠를 올릴 때 모아링크에 연결하면 여기에 자동으로 들어와요. 위 줄의 + 버튼으로 직접 넣을 수도 있어요.
+                          {dragId && byId.get(dragId)?.kind === "PRODUCT"
+                            ? "여기에 놓으면 이 구역 맨 아래에 들어가요."
+                            : "아직 상품이 없어요. 콘텐츠를 올릴 때 모아링크에 연결하면 여기에 자동으로 들어와요. 위 줄의 + 버튼으로 넣거나 상품 카드를 끌어다 놓을 수도 있어요."}
                         </p>
                       ) : (
                         <div className="divide-y">
-                          {auto.map((a) => (
-                            <div key={a.id}>{row(a, <span className="w-4 shrink-0" />)}</div>
-                          ))}
+                          {autoIds.map((aid) => {
+                            const a = byId.get(aid);
+                            if (!a) return null;
+                            return (
+                              <div key={aid} data-auto-row={aid} className={cn("bg-surface-2/60", lifted(aid))}>
+                                {row(a, grip(a))}
+                              </div>
+                            );
+                          })}
                         </div>
                       )}
                       <p className="border-t px-3 py-2 text-xs text-muted-foreground">
-                        최근 소개 순, 고정한 카드 먼저. 고정 외 최대 {page.autoLimit}개까지 보여요(설정에서 바꿀 수 있어요).
+                        최근 소개 순, 고정한 카드 먼저. 고정 외 최대 {page.autoLimit}개까지 보여요(설정에서 바꿀 수 있어요). 끌어다 넣은 상품은 맨 아래로 들어가요.
                       </p>
                     </div>
                   )}

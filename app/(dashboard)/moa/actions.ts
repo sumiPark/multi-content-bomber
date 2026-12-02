@@ -751,18 +751,62 @@ export async function reorderBlocks(input: { pageId: string; blockIds: string[] 
 }
 
 /**
- * 끌어서 그룹 안 · 밖으로 옮기기 (0066, 2026-12-02) — 그룹을 바꾸고 옮긴 곳의 순서까지 한 번에 저장한다.
- * groupId가 null이면 그룹 밖(메인 목록). 이 블록에만 적용한다(공통 블록 묶음의 다른 페이지는 그대로 — 고치기 창의 그룹 옮기기와 같다).
+ * 끌어서 옮기기 (0066, 2026-12-02) — 그룹을 바꾸고 옮긴 곳의 순서까지 한 번에 저장한다.
+ *   groupId가 null이면 그룹 밖(메인 목록). 이 블록에만 적용한다(공통 블록 묶음의 다른 페이지는 그대로 — 고치기 창의 그룹 옮기기와 같다).
+ *   toAuto: "최근 소개한 상품" 구역으로 넣기 — 상품 카드만, 구역 맨 아래(가장 오래된 카드보다 1초 앞 소개 시각, 사용자 결정).
+ *   구역 안 카드를 메인 · 그룹으로 옮기면 보통 카드가 된다(고정은 풀린다).
  */
-export async function moveBlock(input: { blockId: string; groupId: string | null; orderIds: string[] }): Promise<ActionResult> {
+export async function moveBlock(input: {
+  blockId: string;
+  groupId: string | null;
+  toAuto?: boolean;
+  orderIds: string[];
+}): Promise<ActionResult> {
   const auth = await authorize();
   if ("error" in auth) return { ok: false, error: auth.error };
-  const parsed = z.object({ blockId: uuid, groupId: uuid.nullable(), orderIds: z.array(uuid).max(200) }).safeParse(input);
+  const parsed = z
+    .object({ blockId: uuid, groupId: uuid.nullable(), toAuto: z.boolean().default(false), orderIds: z.array(uuid).max(200) })
+    .safeParse(input);
   if (!parsed.success) return { ok: false, error: "옮길 곳을 다시 정해 주세요." };
   try {
     const service = createServiceClient();
     const block = await ownBlock(service, auth, parsed.data.blockId);
-    if (block.in_auto_section) return { ok: false, error: "최근 소개한 상품 구역의 카드는 옮길 수 없어요." };
+
+    if (parsed.data.toAuto) {
+      if (block.kind !== "PRODUCT") return { ok: false, error: "최근 소개한 상품 구역에는 상품 카드만 넣을 수 있어요." };
+      if (block.in_auto_section) return { ok: true };
+      // 자동 구역의 같은 상품은 하나만 (updateBlock과 같은 규칙)
+      const { data: dup } = await service
+        .from("moa_blocks")
+        .select("id")
+        .eq("page_id", block.page_id)
+        .eq("in_auto_section", true)
+        .eq("shop_code", block.shop_code!)
+        .eq("shop_product_id", block.shop_product_id!)
+        .is("deleted_at", null)
+        .neq("id", block.id)
+        .maybeSingle();
+      if (dup) return { ok: false, error: "이 상품은 이미 최근 소개한 상품 구역에 있어요." };
+      const { data: oldest } = await service
+        .from("moa_blocks")
+        .select("surfaced_at")
+        .eq("page_id", block.page_id)
+        .eq("in_auto_section", true)
+        .is("deleted_at", null)
+        .order("surfaced_at", { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      const surfacedAt = oldest ? new Date(Date.parse(oldest.surfaced_at) - 1000).toISOString() : new Date().toISOString();
+      await recordHistory(service, auth, [block.page_id], "REORDER", `${blockLabel(block)} 최근 소개한 상품 구역으로 옮김`);
+      const { error } = await service
+        .from("moa_blocks")
+        .update({ in_auto_section: true, group_id: null, pinned: false, surfaced_at: surfacedAt })
+        .eq("id", block.id);
+      if (error) return { ok: false, error: `옮기지 못했어요: ${error.message}` };
+      refreshViews(block.page_id);
+      return { ok: true };
+    }
+
     const grouped = await checkGroup(service, block.page_id, parsed.data.groupId, block.kind, false);
     if ("error" in grouped) return { ok: false, error: grouped.error };
 
@@ -781,10 +825,13 @@ export async function moveBlock(input: { blockId: string; groupId: string | null
       auth,
       [block.page_id],
       "REORDER",
-      `${blockLabel(block)} ${grouped.groupId ? "그룹 안으로" : "그룹 밖으로"} 옮김`,
+      `${blockLabel(block)} ${grouped.groupId ? "그룹 안으로" : block.in_auto_section ? "최근 소개한 상품 구역 밖으로" : "그룹 밖으로"} 옮김`,
     );
-    if ((block.group_id ?? null) !== grouped.groupId) {
-      const { error } = await service.from("moa_blocks").update({ group_id: grouped.groupId }).eq("id", block.id);
+    if ((block.group_id ?? null) !== grouped.groupId || block.in_auto_section) {
+      const { error } = await service
+        .from("moa_blocks")
+        .update({ group_id: grouped.groupId, ...(block.in_auto_section ? { in_auto_section: false, pinned: false } : {}) })
+        .eq("id", block.id);
       if (error) return { ok: false, error: `옮기지 못했어요: ${error.message}` };
     }
     const results = await Promise.all(ids.map((id, i) => service.from("moa_blocks").update({ position: (i + 1) * 10 }).eq("id", id)));
