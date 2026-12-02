@@ -2,7 +2,8 @@
 export const DEFAULT_ADMIN_EMAIL = "master@cuma.co.kr";
 
 export type MemberRole = "ADMIN" | "MANAGER" | "STAFF";
-export type MemberStatus = "PENDING" | "APPROVED" | "REJECTED";
+// REMOVED = 승인됐다가 관리자가 내보낸 사람(0074)
+export type MemberStatus = "PENDING" | "APPROVED" | "REJECTED" | "REMOVED";
 
 export interface MemberRow {
   id: string;

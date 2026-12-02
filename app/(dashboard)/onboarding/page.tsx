@@ -18,18 +18,19 @@ export default async function OnboardingPage() {
   const profile = await getCurrentProfile();
   if (profile?.organization_id) redirect("/");
 
-  const rejected = profile?.status === "REJECTED";
+  const text =
+    profile?.status === "REJECTED"
+      ? { title: "가입이 승인되지 않았어요", body: "관리자가 가입 신청을 승인하지 않았어요. 필요하면 관리자에게 문의해 주세요." }
+      : profile?.status === "REMOVED"
+        ? { title: "사용 권한이 없어요", body: "관리자가 이 계정의 사용을 중지했어요. 필요하면 관리자에게 문의해 주세요." }
+        : { title: "가입 승인을 기다리고 있어요", body: "관리자가 승인하면 바로 쓸 수 있어요. 승인된 뒤 이 화면을 새로 고치거나 다시 로그인해 주세요." };
 
   return (
     <main className="flex min-h-svh items-center justify-center px-4 py-12">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle>{rejected ? "가입이 승인되지 않았어요" : "가입 승인을 기다리고 있어요"}</CardTitle>
-          <CardDescription>
-            {rejected
-              ? "관리자가 가입 신청을 승인하지 않았어요. 필요하면 관리자에게 문의해 주세요."
-              : "관리자가 승인하면 바로 쓸 수 있어요. 승인된 뒤 이 화면을 새로 고치거나 다시 로그인해 주세요."}
-          </CardDescription>
+          <CardTitle>{text.title}</CardTitle>
+          <CardDescription>{text.body}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <p className="text-sm text-muted-foreground">

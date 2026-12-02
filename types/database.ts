@@ -3736,6 +3736,7 @@ export type Database = {
         Returns: undefined
       }
       reject_member: { Args: { p_user: string }; Returns: undefined }
+      remove_member: { Args: { p_user: string }; Returns: undefined }
       set_member_role: {
         Args: { p_role: Database["public"]["Enums"]["user_role"]; p_user: string }
         Returns: undefined

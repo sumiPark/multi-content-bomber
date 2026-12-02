@@ -45,6 +45,16 @@ export async function rejectMemberAction(userId: string): Promise<MemberActionRe
   return done(error);
 }
 
+// 내보내기(0074) — 조직 · 권한을 잃는다. 만든 콘텐츠 · 발행 이력 · 연결 계정은 그대로 남는다.
+export async function removeMemberAction(userId: string): Promise<MemberActionResult> {
+  if (!idSchema.safeParse(userId).success) return { ok: false, error: "잘못된 입력" };
+  const auth = await authorize();
+  if (!auth.ok) return auth;
+  const supabase = await getServerSupabase();
+  const { error } = await supabase.rpc("remove_member", { p_user: userId });
+  return done(error);
+}
+
 export async function setMemberRoleAction(userId: string, role: "ADMIN" | "MANAGER"): Promise<MemberActionResult> {
   if (!idSchema.safeParse(userId).success || !roleSchema.safeParse(role).success) return { ok: false, error: "잘못된 입력" };
   const auth = await authorize();
