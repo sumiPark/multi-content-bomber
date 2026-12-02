@@ -378,7 +378,7 @@ function blockColumns(kind: MoaBlockKind, f: z.output<typeof blockFieldsSchema>)
       break;
     case "GROUP":
       if (!f.title) return { error: "그룹 이름을 넣어 주세요." };
-      data = { showTitle: !!f.data.showTitle };
+      data = { showTitle: !!f.data.showTitle, layout: f.data.layout ?? "list" };
       break;
     case "VIDEO":
       if (!parseYoutube(url)) return { error: "유튜브 영상 · 쇼츠 주소를 넣어 주세요." };
@@ -744,6 +744,53 @@ export async function reorderBlocks(input: { pageId: string; blockIds: string[] 
     const failed = results.find((r) => r.error);
     if (failed?.error) return { ok: false, error: `순서를 저장하지 못했어요: ${failed.error.message}` };
     refreshViews(page.id);
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/**
+ * 끌어서 그룹 안 · 밖으로 옮기기 (0066, 2026-12-02) — 그룹을 바꾸고 옮긴 곳의 순서까지 한 번에 저장한다.
+ * groupId가 null이면 그룹 밖(메인 목록). 이 블록에만 적용한다(공통 블록 묶음의 다른 페이지는 그대로 — 고치기 창의 그룹 옮기기와 같다).
+ */
+export async function moveBlock(input: { blockId: string; groupId: string | null; orderIds: string[] }): Promise<ActionResult> {
+  const auth = await authorize();
+  if ("error" in auth) return { ok: false, error: auth.error };
+  const parsed = z.object({ blockId: uuid, groupId: uuid.nullable(), orderIds: z.array(uuid).max(200) }).safeParse(input);
+  if (!parsed.success) return { ok: false, error: "옮길 곳을 다시 정해 주세요." };
+  try {
+    const service = createServiceClient();
+    const block = await ownBlock(service, auth, parsed.data.blockId);
+    if (block.in_auto_section) return { ok: false, error: "최근 소개한 상품 구역의 카드는 옮길 수 없어요." };
+    const grouped = await checkGroup(service, block.page_id, parsed.data.groupId, block.kind, false);
+    if ("error" in grouped) return { ok: false, error: grouped.error };
+
+    // 순서는 같은 페이지의 살아 있는 블록만(자동 구역 카드 · 그룹 자신 제외), 옮기는 블록은 꼭 들어가게
+    const { data: blocks } = await service
+      .from("moa_blocks")
+      .select("id, in_auto_section")
+      .eq("page_id", block.page_id)
+      .is("deleted_at", null);
+    const mine = new Set((blocks ?? []).filter((b) => !b.in_auto_section && b.id !== grouped.groupId).map((b) => b.id));
+    const ids = [...new Set(parsed.data.orderIds)].filter((id) => mine.has(id));
+    if (!ids.includes(block.id)) ids.push(block.id);
+
+    await recordHistory(
+      service,
+      auth,
+      [block.page_id],
+      "REORDER",
+      `${blockLabel(block)} ${grouped.groupId ? "그룹 안으로" : "그룹 밖으로"} 옮김`,
+    );
+    if ((block.group_id ?? null) !== grouped.groupId) {
+      const { error } = await service.from("moa_blocks").update({ group_id: grouped.groupId }).eq("id", block.id);
+      if (error) return { ok: false, error: `옮기지 못했어요: ${error.message}` };
+    }
+    const results = await Promise.all(ids.map((id, i) => service.from("moa_blocks").update({ position: (i + 1) * 10 }).eq("id", id)));
+    const failed = results.find((r) => r.error);
+    if (failed?.error) return { ok: false, error: `순서를 저장하지 못했어요: ${failed.error.message}` };
+    refreshViews(block.page_id);
     return { ok: true };
   } catch (err) {
     return fail(err);

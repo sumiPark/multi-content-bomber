@@ -12,6 +12,11 @@ export function groupable(kind: MoaBlockKind): boolean {
 }
 export type MoaPageStatus = "DRAFT" | "PUBLISHED" | "PAUSED";
 
+/** 상품 진열 — 한 줄씩(list) · 2칸(grid) · 3칸(grid3). 그룹 · "최근 소개한 상품" 구역마다 고른다. */
+export const PRODUCT_LAYOUTS = ["list", "grid", "grid3"] as const;
+export type ProductLayout = (typeof PRODUCT_LAYOUTS)[number];
+export const PRODUCT_LAYOUT_LABEL: Record<ProductLayout, string> = { list: "한 줄씩", grid: "2칸", grid3: "3칸" };
+
 export const BLOCK_KIND_LABEL: Record<MoaBlockKind, string> = {
   PRODUCT: "상품 카드",
   LINK: "링크",
@@ -182,8 +187,8 @@ export const blockDataSchema = z
     stickers: z.array(z.enum(STICKERS)).max(3).optional(),
     // SOCIAL
     items: z.array(socialItemSchema).max(12).optional(),
-    // AUTO_SECTION · 상품 묶음 표시 방식
-    layout: z.enum(["list", "grid"]).optional(),
+    // 상품 진열 — AUTO_SECTION · GROUP (한 줄씩 · 2칸 · 3칸, 3칸은 2026-12-02)
+    layout: z.enum(PRODUCT_LAYOUTS).optional(),
     // 상품 카드 · 링크 버튼 문구 (비우면 기본값)
     buttonLabel: z.string().trim().max(20).optional(),
     // PRODUCT 영상 링크 (0068). videoAuto는 콘텐츠 연동이 게시 주소로 채운 값 — 사람이 넣은 링크는 자동으로 덮지 않는다

@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
-import { Reorder, useDragControls } from "framer-motion";
+import { useEffect, useRef, useState, useTransition, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
   Clapperboard,
   Clock,
@@ -23,19 +22,29 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { cancelContentLink, deleteBlock, reorderBlocks, toggleBlock } from "@/app/(dashboard)/moa/actions";
+import { cancelContentLink, deleteBlock, moveBlock, reorderBlocks, toggleBlock } from "@/app/(dashboard)/moa/actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
 import { LANDING_STATUS_LABEL, STATUS_FAIL_ALERT, formatPrice, inSchedule, saleDisplay } from "@/lib/moa/status";
-import { BLOCK_KIND_LABEL, DIVIDER_LINE_LABEL, SOCIAL_LABEL, type MoaBlockKind, type MoaBlockView, type MoaPageView } from "@/lib/moa/types";
+import {
+  BLOCK_KIND_LABEL,
+  DIVIDER_LINE_LABEL,
+  PRODUCT_LAYOUT_LABEL,
+  SOCIAL_LABEL,
+  type MoaBlockKind,
+  type MoaBlockView,
+  type MoaPageView,
+} from "@/lib/moa/types";
 import { cn } from "@/lib/utils";
 import { BlockForm, type BlockFormTarget } from "./block-form";
 
-// 블록 목록 — 손잡이를 끌어 순서 바꾸기 · 켜기/끄기 · 고치기 · 지우기.
+// 블록 목록 — 손잡이를 끌어 순서 바꾸기 · 그룹 안팎으로 옮기기 · 켜기/끄기 · 고치기 · 지우기.
 // "최근 소개한 상품" 구역 안 카드는 최근 소개 순(고정 먼저)이라 끌기 대신 고정으로 위에 둔다.
-// 그룹(0066)은 안에 든 블록을 들여 보여 주고, 그 안에서 따로 순서를 바꾼다. 그룹을 끄면 안의 블록이 모두 숨는다.
+// 그룹(0066)은 안에 든 블록을 들여 보여 준다. 그룹을 끄면 안의 블록이 모두 숨는다.
+// 끌기(2026-12-02): 목록 사이를 오가야 해서 직접 만든다. 끄는 동안 놓일 자리로 블록을 바로 옮겨 보이고,
+//   그룹 이름 줄 아래 절반 ~ 그룹 상자 끝에서는 그 그룹 안, 그 밖에서는 메인 목록. 그룹 자체는 메인 목록 안에서만 움직인다.
 
 const KIND_ICON: Record<MoaBlockKind, typeof Store> = {
   PRODUCT: Store,
@@ -92,38 +101,47 @@ function scheduleBadge(b: MoaBlockView, now: number): string | null {
   return null;
 }
 
-/** 손잡이로만 끄는 순서 바꾸기 칸 — 그룹 안에 또 끌기 목록이 있어 칸 전체 끌기는 쓰지 않는다 */
-function DragItem({
-  value,
-  enabled,
-  onDragEnd,
-  className,
-  children,
-}: {
-  value: string;
-  enabled: boolean;
-  onDragEnd: () => void;
-  className?: string;
-  children: (grip: ReactNode) => ReactNode;
-}) {
-  const controls = useDragControls();
-  const grip = enabled ? (
+/** 끌기 손잡이 — 칸 전체가 아니라 손잡이로만 끈다(그룹 안에 또 블록이 있어서) */
+function Grip({ enabled, onStart }: { enabled: boolean; onStart: (e: ReactPointerEvent<HTMLButtonElement>) => void }) {
+  if (!enabled) return <span className="w-4 shrink-0" />;
+  return (
     <button
       type="button"
-      aria-label="끌어서 순서 바꾸기"
+      aria-label="끌어서 옮기기"
+      title="끌어서 순서를 바꾸거나 그룹 안 · 밖으로 옮겨요"
       className="shrink-0 cursor-grab touch-none text-faint active:cursor-grabbing"
-      onPointerDown={(e) => controls.start(e)}
+      onPointerDown={onStart}
     >
       <GripVertical className="size-4" />
     </button>
-  ) : (
-    <span className="w-4 shrink-0" />
   );
-  return (
-    <Reorder.Item value={value} dragListener={false} dragControls={controls} onDragEnd={onDragEnd} className={className}>
-      {children(grip)}
-    </Reorder.Item>
-  );
+}
+
+type Orders = Record<string, string[]>;
+
+/** id가 들어 있는 목록 — "main"(메인) 또는 그룹 id */
+function parentOf(o: Orders, id: string): string {
+  if ((o.main ?? []).includes(id)) return "main";
+  return Object.keys(o).find((k) => k !== "main" && o[k].includes(id)) ?? "main";
+}
+
+/** id를 parent 목록의 index 자리로 옮긴 새 순서 (index는 id를 뺀 목록 기준) */
+function moveInOrders(o: Orders, id: string, parent: string, index: number): Orders {
+  const next: Orders = {};
+  for (const [k, ids] of Object.entries(o)) next[k] = ids.filter((x) => x !== id);
+  const list = next[parent] ?? [];
+  list.splice(Math.max(0, Math.min(index, list.length)), 0, id);
+  next[parent] = list;
+  return next;
+}
+
+/** 편집 화면이 창 전체로 스크롤되는지, 안쪽 칸이 스크롤되는지 */
+function scrollParentOf(el: HTMLElement | null): HTMLElement | null {
+  for (let p = el?.parentElement; p; p = p.parentElement) {
+    const oy = getComputedStyle(p).overflowY;
+    if ((oy === "auto" || oy === "scroll") && p.scrollHeight > p.clientHeight) return p;
+  }
+  return null;
 }
 
 export function BlockList({
@@ -201,13 +219,144 @@ export function BlockList({
   };
   const withPages = (msg: string) => (res: { pages: number }) => (res.pages > 1 ? `${msg} 공통 블록이라 ${res.pages}개 페이지에 같이 적용했어요.` : msg);
 
-  const saveOrder = (key: string) => {
-    const ids = orders[key] ?? [];
-    const before = key === "main" ? main.map((b) => b.id) : childrenOf(key).map((c) => c.id);
-    if (ids.join(",") === before.join(",")) return;
-    run(() => reorderBlocks({ pageId: page.id, blockIds: ids }), "순서를 저장했어요.");
+  // ── 끌기 ──
+  const listRef = useRef<HTMLDivElement>(null);
+  // 끄는 동안 포인터가 움직일 때마다 최신 순서를 읽어야 해서 state와 같이 들고 있는다
+  const ordersRef = useRef<Orders>(orders);
+  useEffect(() => {
+    ordersRef.current = orders;
+  }, [orders]);
+  const [dragId, setDragId] = useState<string | null>(null);
+  // 끄는 동안 글자가 선택되지 않게
+  useEffect(() => {
+    if (!dragId) return;
+    const prev = document.body.style.userSelect;
+    document.body.style.userSelect = "none";
+    return () => {
+      document.body.style.userSelect = prev;
+    };
+  }, [dragId]);
+  const setLive = (next: Orders) => {
+    ordersRef.current = next;
+    setOrders(next);
   };
-  const setOrder = (key: string) => (ids: string[]) => setOrders((o) => ({ ...o, [key]: ids }));
+
+  /** 포인터 높이(y)에 놓으면 들어갈 자리 */
+  const targetAt = (y: number, id: string, isGroup: boolean): { parent: string; index: number } => {
+    const root = listRef.current;
+    const o = ordersRef.current;
+    if (!root) return { parent: parentOf(o, id), index: 0 };
+    const q = (sel: string) => root.querySelector(sel);
+    const mid = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      return (r.top + r.bottom) / 2;
+    };
+    if (!isGroup) {
+      // 그룹 이름 줄 아래 절반부터 그룹 상자 끝까지는 그 그룹 안
+      for (const gid of o.main ?? []) {
+        if (gid === id || byId.get(gid)?.kind !== "GROUP") continue;
+        const head = q(`[data-group-head="${gid}"]`);
+        const box = q(`[data-group-box="${gid}"]`);
+        if (!head || !box) continue;
+        const hr = head.getBoundingClientRect();
+        if (y >= (hr.top + hr.bottom) / 2 && y <= box.getBoundingClientRect().bottom) {
+          let index = 0;
+          for (const k of (o[gid] ?? []).filter((x) => x !== id)) {
+            const el = q(`[data-child-row="${k}"]`);
+            if (el && mid(el) < y) index++;
+          }
+          return { parent: gid, index };
+        }
+      }
+    }
+    let index = 0;
+    for (const m of (o.main ?? []).filter((x) => x !== id)) {
+      const el = q(`[data-main-item="${m}"]`);
+      if (el && mid(el) < y) index++;
+    }
+    return { parent: "main", index };
+  };
+
+  /** 놓았을 때 저장 — 같은 목록이면 순서만, 목록이 바뀌면 그룹 옮기기 + 옮긴 곳 순서 */
+  const commitDrag = (id: string, origin: Orders, final: Orders) => {
+    const from = parentOf(origin, id);
+    const to = parentOf(final, id);
+    if (from === to && (origin[to] ?? []).join(",") === (final[to] ?? []).join(",")) return;
+    start(async () => {
+      const res =
+        from === to
+          ? await reorderBlocks({ pageId: page.id, blockIds: final[to] ?? [] })
+          : await moveBlock({ blockId: id, groupId: to === "main" ? null : to, orderIds: final[to] ?? [] });
+      if (!res.ok) {
+        setLive(origin);
+        toast(res.error, "risk");
+        return;
+      }
+      const group = to === "main" ? null : byId.get(to);
+      toast(from === to ? "순서를 저장했어요." : group ? `“${blockName(group)}” 그룹에 넣었어요.` : "그룹 밖으로 꺼냈어요.");
+    });
+  };
+
+  const startDrag = (e: ReactPointerEvent<HTMLButtonElement>, b: MoaBlockView) => {
+    if (!canManage || pending || e.button !== 0) return;
+    e.preventDefault();
+    const id = b.id;
+    const isGroup = b.kind === "GROUP";
+    const origin = ordersRef.current;
+    const scroller = scrollParentOf(listRef.current);
+    setDragId(id);
+    let lastY = e.clientY;
+    let frame = 0;
+
+    const apply = () => {
+      const cur = ordersRef.current;
+      const t = targetAt(lastY, id, isGroup);
+      const curParent = parentOf(cur, id);
+      if (t.parent === curParent && t.index === (cur[curParent] ?? []).indexOf(id)) return;
+      setLive(moveInOrders(cur, id, t.parent, t.index));
+    };
+    // 화면 위 · 아래 끝 가까이 끌면 저절로 스크롤
+    const tick = () => {
+      const edge = 64;
+      const box = scroller ? scroller.getBoundingClientRect() : null;
+      const top = box ? box.top : 0;
+      const bottom = box ? box.bottom : window.innerHeight;
+      const dy = lastY < top + edge ? -Math.ceil((top + edge - lastY) / 4) : lastY > bottom - edge ? Math.ceil((lastY - bottom + edge) / 4) : 0;
+      if (dy) {
+        (scroller ?? window).scrollBy(0, dy);
+        apply();
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+
+    const onMove = (ev: PointerEvent) => {
+      lastY = ev.clientY;
+      apply();
+    };
+    const end = (commit: boolean) => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onKey);
+      setDragId(null);
+      if (commit) commitDrag(id, origin, ordersRef.current);
+      else setLive(origin);
+    };
+    const onUp = () => end(true);
+    const onCancel = () => end(false);
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") end(false);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKey);
+  };
+  const grip = (b: MoaBlockView) => <Grip enabled={canManage} onStart={(e) => startDrag(e, b)} />;
+  // 끌고 있는 블록 표시
+  const lifted = (id: string) => dragId === id && "relative z-10 shadow-lg ring-2 ring-primary/40";
 
   const row = (b: MoaBlockView, grip: ReactNode) => {
     const Icon = KIND_ICON[b.kind];
@@ -238,6 +387,9 @@ export function BlockList({
             <span className="text-xs text-muted-foreground">{BLOCK_KIND_LABEL[b.kind]}</span>
             {b.kind === "GROUP" && <span className="text-xs text-muted-foreground tabular-nums">· 블록 {memberCount}개</span>}
             {b.kind === "GROUP" && b.data.showTitle && <Badge variant="secondary">이름 보임</Badge>}
+            {(b.kind === "GROUP" || b.kind === "AUTO_SECTION") && b.data.layout && b.data.layout !== "list" && (
+              <Badge variant="secondary">{PRODUCT_LAYOUT_LABEL[b.data.layout]} 진열</Badge>
+            )}
             {price && <span className="text-xs text-muted-foreground tabular-nums">· {price}</span>}
             {(b.data.stickers ?? []).map((s) => (
               <Badge key={s} variant="secondary">
@@ -378,8 +530,17 @@ export function BlockList({
   const groupBox = (g: MoaBlockView) => {
     const ids = orders[g.id] ?? [];
     const hidden = !g.enabled || !inSchedule(g, now);
+    // 끌고 있는 블록이 지금 이 그룹 안 자리에 있으면 상자를 강조한다
+    const dropping = !!dragId && dragId !== g.id && ids.includes(dragId);
     return (
-      <div className={cn("mx-3 mb-3 rounded-md border border-dashed bg-surface-2/60", hidden && "opacity-70")}>
+      <div
+        data-group-box={g.id}
+        className={cn(
+          "mx-3 mb-3 rounded-md border border-dashed bg-surface-2/60 transition-colors",
+          hidden && "opacity-70",
+          dropping && "border-primary bg-primary/5 opacity-100",
+        )}
+      >
         {hidden && ids.length > 0 && (
           <p className="border-b px-3 py-2 text-xs text-muted-foreground">
             {g.enabled ? "그룹 공개 기간 밖이라" : "그룹이 꺼져 있어"} 안의 블록이 모두 방문자에게 안 보여요.
@@ -387,20 +548,22 @@ export function BlockList({
         )}
         {ids.length === 0 ? (
           <p className="px-3 py-4 text-center text-xs text-muted-foreground">
-            아직 블록이 없어요. + 버튼으로 이 그룹에 추가하거나, 블록 고치기에서 이 그룹을 골라 옮겨 주세요.
+            {dragId && dragId !== g.id
+              ? "여기에 놓으면 이 그룹에 들어가요."
+              : "아직 블록이 없어요. + 버튼으로 추가하거나, 블록 손잡이를 끌어 이 상자에 놓아 주세요."}
           </p>
         ) : (
-          <Reorder.Group axis="y" values={ids} onReorder={setOrder(g.id)} className="divide-y">
+          <div className="divide-y">
             {ids.map((id) => {
               const c = byId.get(id);
               if (!c) return null;
               return (
-                <DragItem key={id} value={id} enabled={canManage} onDragEnd={() => saveOrder(g.id)} className="bg-surface-2/60">
-                  {(grip) => row(c, grip)}
-                </DragItem>
+                <div key={id} data-child-row={id} className={cn("bg-surface-2/60", lifted(id))}>
+                  {row(c, grip(c))}
+                </div>
               );
             })}
-          </Reorder.Group>
+          </div>
         )}
       </div>
     );
@@ -411,7 +574,9 @@ export function BlockList({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">위에서부터 페이지에 보이는 순서예요. 손잡이를 끌어서 바꾸면 바로 저장돼요.</p>
+        <p className="text-sm text-muted-foreground">
+          위에서부터 페이지에 보이는 순서예요. 손잡이를 끌어 순서를 바꾸거나 그룹 상자 안 · 밖으로 옮기면 바로 저장돼요.
+        </p>
         {canManage && (
           <div className="relative">
             <Button data-add-trigger onClick={() => setAdding((a) => (a && a.groupId === null ? null : { groupId: null }))} aria-expanded={adding?.groupId === null}>
@@ -426,15 +591,15 @@ export function BlockList({
         )}
       </div>
 
-      <Reorder.Group axis="y" values={mainIds} onReorder={setOrder("main")} className="divide-y rounded-lg border bg-card">
+      <div ref={listRef} className="divide-y rounded-lg border bg-card">
         {mainIds.map((id) => {
           const b = byId.get(id);
           if (!b) return null;
           return (
-            <DragItem key={id} value={id} enabled={canManage} onDragEnd={() => saveOrder("main")} className="bg-card first:rounded-t-lg last:rounded-b-lg">
-              {(grip) => (
+            <div key={id} data-main-item={id} className={cn("bg-card first:rounded-t-lg last:rounded-b-lg", lifted(id))}>
+              {
                 <>
-                  {row(b, grip)}
+                  {b.kind === "GROUP" ? <div data-group-head={b.id}>{row(b, grip(b))}</div> : row(b, grip(b))}
                   {b.kind === "GROUP" && groupBox(b)}
                   {b.kind === "AUTO_SECTION" && (
                     <div className="mx-3 mb-3 rounded-md border border-dashed bg-surface-2/60">
@@ -501,12 +666,12 @@ export function BlockList({
                     </div>
                   )}
                 </>
-              )}
-            </DragItem>
+              }
+            </div>
           );
         })}
         {mainIds.length === 0 && <p className="px-3 py-8 text-center text-sm text-muted-foreground">블록이 없어요.</p>}
-      </Reorder.Group>
+      </div>
 
       {form && (
         <BlockForm

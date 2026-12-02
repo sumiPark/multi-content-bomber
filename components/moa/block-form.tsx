@@ -20,6 +20,8 @@ import {
   linkStyleOf,
   parseVideoLink,
   parseYoutube,
+  PRODUCT_LAYOUT_LABEL,
+  PRODUCT_LAYOUTS,
   SOCIAL_LABEL,
   SOCIAL_TYPES,
   STICKER_COLOR,
@@ -27,6 +29,7 @@ import {
   STICKERS,
   type DividerLine,
   type LinkStyle,
+  type ProductLayout,
   type Sticker,
   type MoaBlockKind,
   type MoaBlockView,
@@ -98,7 +101,7 @@ export function BlockForm({
   const [endsAt, setEndsAt] = useState(toLocalInput(edit?.endsAt ?? null));
   const [buttonLabel, setButtonLabel] = useState(edit?.data.buttonLabel ?? "");
   const [videoUrl, setVideoUrl] = useState(edit?.data.videoUrl ?? "");
-  const [layout, setLayout] = useState<"list" | "grid">(edit?.data.layout ?? "list");
+  const [layout, setLayout] = useState<ProductLayout>(edit?.data.layout ?? "list");
   const [linkStyle, setLinkStyle] = useState<LinkStyle>(edit ? linkStyleOf(edit) : "simple");
   const [groupId, setGroupId] = useState<string>((edit ? edit.groupId : target.mode === "add" ? target.groupId : null) ?? "");
   const [showTitle, setShowTitle] = useState(edit?.data.showTitle ?? false);
@@ -151,7 +154,7 @@ export function BlockForm({
         ...(kind === "GROUP" ? { showTitle } : {}),
         ...(kind === "DIVIDER" ? { line } : {}),
         ...(STICKER_KINDS.includes(kind) ? { stickers: stickers.length > 0 ? stickers : undefined } : {}),
-        ...(kind === "AUTO_SECTION" ? { layout } : {}),
+        ...(kind === "AUTO_SECTION" || kind === "GROUP" ? { layout } : {}),
         ...(kind === "SOCIAL" ? { items: items.filter((i) => i.url.trim()) } : {}),
       },
     };
@@ -297,18 +300,7 @@ export function BlockForm({
       {kind === "AUTO_SECTION" && (
         <>
           <Field label="구역 제목" value={title} onChange={setTitle} placeholder="최근 소개한 상품" />
-          <div className="space-y-1.5">
-            <p className="text-sm font-medium">보이는 방식</p>
-            <Segmented
-              ariaLabel="상품 보이는 방식"
-              value={layout}
-              onChange={setLayout}
-              options={[
-                { value: "list", label: "한 줄씩" },
-                { value: "grid", label: "두 칸 격자" },
-              ]}
-            />
-          </div>
+          <LayoutPicker value={layout} onChange={setLayout} />
         </>
       )}
 
@@ -324,6 +316,7 @@ export function BlockForm({
               <span className="block text-xs text-muted-foreground">끄면 편집 화면에서만 묶음으로 보이고, 방문자에게는 안의 블록만 보여요.</span>
             </span>
           </label>
+          <LayoutPicker value={layout} onChange={setLayout} hint="2칸 · 3칸이면 상품 카드만 나란히 놓이고, 링크 · 배너 같은 다른 블록은 한 줄을 다 써요." />
           <p className="text-xs text-muted-foreground">그룹을 끄거나 공개 기간 밖이면 안에 든 블록이 모두 안 보여요. 블록마다 켜고 끈 값은 그대로 남아요.</p>
         </>
       )}
@@ -665,6 +658,22 @@ function ProductPicker({ label = "상품", picked, onPick }: { label?: string; p
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+/** 상품 진열 고르기 — 그룹 · "최근 소개한 상품" 구역 */
+function LayoutPicker({ value, onChange, hint }: { value: ProductLayout; onChange: (v: ProductLayout) => void; hint?: string }) {
+  return (
+    <div className="space-y-1.5">
+      <p className="text-sm font-medium">상품 진열</p>
+      <Segmented
+        ariaLabel="상품 진열"
+        value={value}
+        onChange={onChange}
+        options={PRODUCT_LAYOUTS.map((l) => ({ value: l, label: PRODUCT_LAYOUT_LABEL[l] }))}
+      />
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }

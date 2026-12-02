@@ -10,6 +10,7 @@ import {
   SOCIAL_LABEL,
   STICKER_COLOR,
   type MoaPageView,
+  type ProductLayout,
   type SectionNavItem,
   type SocialType,
   type Sticker,
@@ -98,7 +99,20 @@ export function MoaPageView({
     switch (b.kind) {
       case "GROUP": {
         // 그룹(0066) — 편집용 묶음. 방문자 화면은 안의 블록을 그대로 그리고, 고르면 그룹 이름을 위에 보인다.
-        const children = (b.children ?? []).map(renderBlock).filter(Boolean);
+        const layout = b.data.layout ?? "list";
+        const tiles = layout !== "list";
+        const children = (b.children ?? [])
+          .map((c) => {
+            if (!tiles) return renderBlock(c);
+            if (c.kind === "PRODUCT") return <ProductCard key={c.id} b={c} no={numberOf(c)} href={href(c.id)} buttonClass={buttonClass} layout={layout} />;
+            const node = renderBlock(c);
+            return node ? (
+              <div key={c.id} className="col-span-full">
+                {node}
+              </div>
+            ) : null;
+          })
+          .filter(Boolean);
         if (children.length === 0) return null;
         if (b.data.showTitle && b.title) {
           sections.push({ id: b.id, title: b.title, count: (b.children ?? []).filter((c) => c.kind === "PRODUCT").length, group: true });
@@ -108,7 +122,7 @@ export function MoaPageView({
             {b.data.showTitle && b.title && (
               <h2 className={hasImage ? `mt-2 self-start px-3 py-1 text-base font-bold ${plate}` : "mt-2 px-1 text-base font-bold"}>{b.title}</h2>
             )}
-            {children}
+            {tiles ? <div className={GRID_CLASS[layout]}>{children}</div> : children}
           </div>
         );
       }
@@ -287,16 +301,16 @@ export function MoaPageView({
       }
       case "AUTO_SECTION": {
         if (auto.length === 0) return null;
-        const grid = b.data.layout === "grid";
+        const layout = b.data.layout ?? "list";
         sections.push({ id: b.id, title: b.title || "최근 소개한 상품", count: auto.length, group: false });
         return (
           <section key={b.id} id={sectionDomId(b.id)} data-moa-block={b.id} className="pt-2">
             <h2 className={hasImage ? `mb-2 inline-block px-3 py-1 text-base font-bold ${plate}` : "mb-2 px-1 text-base font-bold"}>
               {b.title || "최근 소개한 상품"}
             </h2>
-            <div className={grid ? "grid grid-cols-2 gap-2.5" : "grid gap-2.5"}>
+            <div className={layout === "list" ? "grid gap-2.5" : GRID_CLASS[layout]}>
               {auto.map((p) => (
-                <ProductCard key={p.id} b={p} no={numberOf(p)} href={href(p.id)} buttonClass={buttonClass} layout={grid ? "grid" : "list"} />
+                <ProductCard key={p.id} b={p} no={numberOf(p)} href={href(p.id)} buttonClass={buttonClass} layout={layout} />
               ))}
             </div>
           </section>
@@ -459,7 +473,13 @@ function SaleBadge({ label }: { label: string }) {
 
 // 상품 카드 + 품절일 때 대체 상품 (0064). 원래 상품이 회색이면 아래에 대체 상품을 붙이고,
 // "품절 상품 숨기기"로 원래 상품이 숨는 경우엔 그 자리에 대체 상품만 보여 준다. 누르면 같은 블록 기록(?alt=1).
-function ProductCard(props: { b: VisibleBlock; no?: number; href: string | undefined; buttonClass: string; layout: "list" | "grid" }) {
+// 2칸 · 3칸 진열 칸 (그룹 · 최근 소개한 상품 구역)
+const GRID_CLASS: Record<Exclude<ProductLayout, "list">, string> = {
+  grid: "grid grid-cols-2 gap-2.5",
+  grid3: "grid grid-cols-3 gap-2",
+};
+
+function ProductCard(props: { b: VisibleBlock; no?: number; href: string | undefined; buttonClass: string; layout: ProductLayout }) {
   const { b, href } = props;
   if (!b.showAlt || !b.alt) return <ProductCardInner {...props} />;
   const altBlock: VisibleBlock = {
@@ -500,7 +520,7 @@ function ProductCardInner({
   no?: number;
   href: string | undefined;
   buttonClass: string;
-  layout: "list" | "grid";
+  layout: ProductLayout;
 }) {
   const gray = b.sale.kind === "gray";
   const name = b.title || b.product?.name || "상품";
@@ -514,7 +534,7 @@ function ProductCardInner({
     video ? (
       <div className={`flex flex-col ${frame}`}>
         {card}
-        <VideoBar href={href ? `${href}${href.includes("?") ? "&" : "?"}v=1` : undefined} label={video.label} compact={layout === "grid"} />
+        <VideoBar href={href ? `${href}${href.includes("?") ? "&" : "?"}v=1` : undefined} label={video.label} compact={layout !== "list"} />
       </div>
     ) : (
       card
@@ -522,7 +542,9 @@ function ProductCardInner({
   // 영상 줄이 붙으면 테두리 · 모서리는 바깥 틀이 맡는다
   const cardFrame = video ? "" : frame;
 
-  if (layout === "grid") {
+  if (layout !== "list") {
+    // 2칸 · 3칸 — 사진 위, 이름 · 가격 아래. 3칸은 칸이 좁아 여백 · 이름 글자를 줄인다.
+    const three = layout === "grid3";
     return withVideo(
       <Tap id={b.id} href={gray ? undefined : href} className={`relative flex flex-1 flex-col ${cardFrame || "overflow-hidden"}`}>
         <div className="relative aspect-square bg-[var(--moa-line)]">
@@ -530,13 +552,13 @@ function ProductCardInner({
             // eslint-disable-next-line @next/next/no-img-element
             <img src={image} alt="" className={`size-full object-cover ${gray ? "opacity-50 grayscale" : ""}`} />
           ) : (
-            <Store className="absolute inset-0 m-auto size-8 opacity-40" aria-hidden />
+            <Store className={`absolute inset-0 m-auto opacity-40 ${three ? "size-6" : "size-8"}`} aria-hidden />
           )}
           {b.sale.kind === "gray" && <SaleBadge label={b.sale.label} />}
         </div>
-        <div className={`flex flex-1 flex-col gap-0.5 p-2.5 ${gray ? "opacity-60" : ""}`}>
+        <div className={`flex flex-1 flex-col gap-0.5 ${three ? "p-2" : "p-2.5"} ${gray ? "opacity-60" : ""}`}>
           <Stickers list={b.data.stickers} />
-          <p className="line-clamp-2 text-sm font-semibold">
+          <p className={`line-clamp-2 font-semibold ${three ? "text-xs" : "text-sm"}`}>
             <NoBadge no={no} />
             {name}
           </p>
