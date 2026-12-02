@@ -134,7 +134,7 @@ export function MoaListPage({ rows, canManage }: { rows: MoaAccountRow[]; canMan
                           <Copy />
                         </Button>
                         <a
-                          href={`/m/${p.slug}`}
+                          href={p.url}
                           target="_blank"
                           rel="noreferrer"
                           aria-label="새 탭에서 열기"

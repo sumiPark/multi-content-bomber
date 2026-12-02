@@ -328,8 +328,9 @@ export function MoaPageView({
             {page.bio && <p className="mt-1.5 max-w-[360px] text-sm whitespace-pre-line text-[var(--moa-muted)]">{page.bio}</p>}
           </header>
         )}
-        {searchItems.length > 0 && <MoaNumberSearch items={searchItems} />}
-        {rendered.length > 0 ? rendered : emptyHint ? <p className="py-10 text-center text-sm text-[var(--moa-muted)]">{emptyHint}</p> : null}
+        {/* 검색 중에는 목록을 숨긴다(검색창이 목록을 children으로 받아 결과만 보인다) */}
+        {searchItems.length > 0 ? <MoaNumberSearch items={searchItems}>{rendered}</MoaNumberSearch> : rendered}
+        {rendered.length === 0 && emptyHint ? <p className="py-10 text-center text-sm text-[var(--moa-muted)]">{emptyHint}</p> : null}
       </div>
     </div>
   );

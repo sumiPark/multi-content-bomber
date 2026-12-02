@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, type ReactNode } from "react";
+import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { Reorder, useDragControls } from "framer-motion";
 import {
   Clapperboard,
@@ -283,6 +283,7 @@ export function BlockList({
                 aria-label="이 그룹에 블록 추가"
                 title="이 그룹에 블록 추가"
                 aria-expanded={adding?.groupId === b.id}
+                data-add-trigger
                 onClick={() => setAdding((a) => (a?.groupId === b.id ? null : { groupId: b.id }))}
               >
                 <Plus />
@@ -360,7 +361,7 @@ export function BlockList({
             )}
             {b.kind === "GROUP" && adding?.groupId === b.id && (
               <div className="absolute top-full right-0 z-20">
-                <AddMenu groupId={b.id} onPick={pick} />
+                <AddMenu groupId={b.id} onPick={pick} onClose={() => setAdding(null)} />
               </div>
             )}
           </div>
@@ -413,12 +414,12 @@ export function BlockList({
         <p className="text-sm text-muted-foreground">위에서부터 페이지에 보이는 순서예요. 손잡이를 끌어서 바꾸면 바로 저장돼요.</p>
         {canManage && (
           <div className="relative">
-            <Button onClick={() => setAdding((a) => (a && a.groupId === null ? null : { groupId: null }))} aria-expanded={adding?.groupId === null}>
+            <Button data-add-trigger onClick={() => setAdding((a) => (a && a.groupId === null ? null : { groupId: null }))} aria-expanded={adding?.groupId === null}>
               <Plus /> 블록 추가
             </Button>
             {adding?.groupId === null && (
               <div className="absolute right-0 z-20">
-                <AddMenu groupId={null} onPick={pick} />
+                <AddMenu groupId={null} onPick={pick} onClose={() => setAdding(null)} />
               </div>
             )}
           </div>
@@ -590,11 +591,39 @@ export function BlockList({
   );
 }
 
-/** 블록 추가 메뉴. 그룹의 + 버튼에서 열면 그룹은 빠진다. 최근 소개한 상품은 그 구역 줄의 + 버튼으로 넣는다. */
-function AddMenu({ groupId, onPick }: { groupId: string | null; onPick: (kind: Addable, groupId: string | null) => void }) {
+/**
+ * 블록 추가 메뉴. 그룹의 + 버튼에서 열면 그룹은 빠진다. 최근 소개한 상품은 그 구역 줄의 + 버튼으로 넣는다.
+ * 메뉴 바깥을 누르거나 Esc를 누르면 닫힌다. 여는 버튼(data-add-trigger)은 제외 — 그 버튼은 스스로 열고 닫는다.
+ */
+function AddMenu({
+  groupId,
+  onPick,
+  onClose,
+}: {
+  groupId: string | null;
+  onPick: (kind: Addable, groupId: string | null) => void;
+  onClose: () => void;
+}) {
   const kinds = groupId ? ADDABLE.filter((k) => k !== "GROUP") : ADDABLE;
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Element | null;
+      if (!target || ref.current?.contains(target) || target.closest("[data-add-trigger]")) return;
+      onClose();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [onClose]);
   return (
-    <div className="mt-1 w-60 rounded-lg border bg-card p-1 shadow-[0_8px_24px_rgb(16_24_40/.12),0_2px_6px_rgb(16_24_40/.08)]">
+    <div ref={ref} className="mt-1 w-60 rounded-lg border bg-card p-1 shadow-[0_8px_24px_rgb(16_24_40/.12),0_2px_6px_rgb(16_24_40/.08)]">
       {groupId && <p className="px-2.5 pt-1.5 pb-1 text-xs text-muted-foreground">이 그룹에 추가</p>}
       {kinds.map((k) => {
         const Icon = KIND_ICON[k];

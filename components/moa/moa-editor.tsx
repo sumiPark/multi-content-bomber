@@ -10,6 +10,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
 import type { BlockTotals, DayPoint, PageTotals } from "@/lib/moa/stats";
 import type { MoaTheme } from "@/lib/moa/theme";
+import { publicUrl } from "@/lib/moa/slug";
 import { PAGE_STATUS_LABEL, type MoaBlockKind, type MoaPageView as PageData } from "@/lib/moa/types";
 import { cn } from "@/lib/utils";
 import { BlockList, type MoaPendingLink } from "./block-list";
@@ -136,7 +137,7 @@ export function MoaEditor({
               <Copy />
             </Button>
             <a
-              href={`/m/${page.slug}`}
+              href={publicUrl(page.slug)}
               target="_blank"
               rel="noreferrer"
               aria-label="새 탭에서 열기"

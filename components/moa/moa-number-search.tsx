@@ -6,6 +6,7 @@ import { Search, X } from "lucide-react";
 // 모아링크 공개 페이지 상품 번호 검색 (0069). 릴스 댓글의 "프로필 링크에서 #12 검색"을 보고 온 손님이 번호로 상품을 찾는다.
 // 카드 모양은 페이지 본문(MoaPageView)이 미리 그려 넘긴다 — 목록과 같은 카드 · 같은 클릭 기록 주소.
 // 숫자(앞의 # 허용)는 번호가 같은 상품, 글자는 이름에 들어간 상품을 찾는다.
+// 검색하는 동안은 페이지 목록(children)을 숨기고 결과만 보인다 — 같은 카드가 결과와 목록에 두 번 보이지 않게.
 
 export interface NumberSearchItem {
   no: number;
@@ -13,7 +14,7 @@ export interface NumberSearchItem {
   node: ReactNode;
 }
 
-export function MoaNumberSearch({ items }: { items: NumberSearchItem[] }) {
+export function MoaNumberSearch({ items, children }: { items: NumberSearchItem[]; children?: ReactNode }) {
   const [q, setQ] = useState("");
   const inputId = useId();
   const query = q.trim();
@@ -25,9 +26,10 @@ export function MoaNumberSearch({ items }: { items: NumberSearchItem[] }) {
       : items.filter((i) => i.name.toLowerCase().includes(query.toLowerCase()));
 
   return (
+    <>
     <div className="flex flex-col gap-2.5">
       <label htmlFor={inputId} className="sr-only">
-        상품 번호로 찾기
+        상품 번호나 이름으로 찾기
       </label>
       <div className="flex h-11 items-center gap-2 rounded-[var(--moa-btn-r)] border border-[var(--moa-line)] bg-[var(--moa-card)] px-3.5">
         <Search className="size-4 shrink-0 text-[var(--moa-muted)]" aria-hidden />
@@ -37,7 +39,7 @@ export function MoaNumberSearch({ items }: { items: NumberSearchItem[] }) {
           enterKeyHint="search"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="상품 번호로 찾기 (예: 12)"
+          placeholder="상품 번호나 이름으로 찾기"
           className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-[var(--moa-muted)] [&::-webkit-search-cancel-button]:hidden"
         />
         {q && (
@@ -58,5 +60,7 @@ export function MoaNumberSearch({ items }: { items: NumberSearchItem[] }) {
         </div>
       )}
     </div>
+    {!query && children}
+    </>
   );
 }
