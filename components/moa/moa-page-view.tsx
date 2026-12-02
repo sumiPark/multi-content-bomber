@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { AtSign, BookOpen, Globe, Mail, MessageCircle, Music2, Phone, Play, Store } from "lucide-react";
 import { formatPrice, numberedCards, visibleBlocks, type VisibleBlock } from "@/lib/moa/status";
+import { MOA_IMAGE_LARGE, MOA_IMAGE_SMALL, moaImage } from "@/lib/moa/image";
 import { FONT_STACK, radiusPx, themeColors } from "@/lib/moa/theme";
 import {
   linkStyleOf,
@@ -129,7 +130,7 @@ export function MoaPageView({
       case "VIDEO": {
         const yt = parseYoutube(b.url);
         if (!yt) return null;
-        const thumb = b.imageUrl || `https://i.ytimg.com/vi/${yt.id}/hqdefault.jpg`;
+        const thumb = b.imageUrl ? moaImage(b.imageUrl, MOA_IMAGE_LARGE) : `https://i.ytimg.com/vi/${yt.id}/hqdefault.jpg`;
         return (
           <Tap key={b.id} id={b.id} href={href(b.id)} className="block overflow-hidden rounded-[var(--moa-card-r)] border border-[var(--moa-line)] bg-[var(--moa-card)]">
             {/* 쇼츠는 세로 화면을 가운데에, 일반 영상은 16:9로 */}
@@ -193,7 +194,7 @@ export function MoaPageView({
           return (
             <Tap key={b.id} id={b.id} href={href(b.id)} className="block overflow-hidden rounded-[var(--moa-card-r)] border border-[var(--moa-line)] bg-[var(--moa-card)]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={b.imageUrl} alt="" className="block aspect-[2/1] w-full object-cover" />
+              <img src={moaImage(b.imageUrl, MOA_IMAGE_LARGE)} alt="" className="block aspect-[2/1] w-full object-cover" />
               <span className="block px-4 py-3 text-center">
                 <Stickers list={b.data.stickers} center />
                 <span className="block text-base font-semibold">{b.title || "링크"}</span>
@@ -211,7 +212,7 @@ export function MoaPageView({
               href={href(b.id)}
               className="relative flex min-h-20 items-center justify-center overflow-hidden rounded-[var(--moa-btn-r)] px-5 py-4 text-center text-white"
             >
-              <span aria-hidden className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url("${b.imageUrl}")` }} />
+              <span aria-hidden className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url("${moaImage(b.imageUrl, MOA_IMAGE_LARGE)}")` }} />
               <span aria-hidden className="absolute inset-0 bg-black/45" />
               <span className="relative">
                 <Stickers list={b.data.stickers} center />
@@ -222,7 +223,7 @@ export function MoaPageView({
           );
         }
         // 썸네일 · 심플 — 심플은 이미지를 올렸어도 보이지 않는다
-        const thumb = linkStyle === "thumb" ? b.imageUrl : null;
+        const thumb = linkStyle === "thumb" && b.imageUrl ? moaImage(b.imageUrl, MOA_IMAGE_SMALL) : null;
         return (
           <Tap key={b.id} id={b.id} href={href(b.id)} className={`flex min-h-14 items-center gap-3 rounded-[var(--moa-btn-r)] px-4 py-3 ${buttonClass}`}>
             {thumb && (
@@ -339,7 +340,7 @@ export function MoaPageView({
         role="img"
         aria-label={`${page.title || page.slug} 커버 이미지`}
         className="-mx-4 aspect-[3/2] self-stretch bg-[var(--moa-line)] bg-cover bg-center @5xl:mx-0 @5xl:rounded-[var(--moa-card-r)]"
-        style={{ backgroundImage: `url("${cover}")` }}
+        style={{ backgroundImage: `url("${moaImage(cover, MOA_IMAGE_LARGE)}")` }}
       />
       {showAvatar && <Avatar page={page} className="relative -mt-[38px] size-[76px] border-4 border-[var(--moa-bg)] text-xl @5xl:ml-4" />}
       <div className={`flex flex-col items-center @5xl:items-start ${showAvatar ? "mt-2" : "mt-4"} ${hasImage ? `px-4 py-3 ${plate} @5xl:px-0` : ""}`}>
@@ -363,7 +364,7 @@ export function MoaPageView({
           배경색을 살짝 덮어 글자 대비를 지킨다. 웹(@5xl)에서는 세로 이미지가 크게 늘어나 흐려져서 배경색만 쓴다. */}
       {hasImage && (
         <div aria-hidden className="pointer-events-none sticky top-0 -mb-[var(--moa-vh)] h-[var(--moa-vh)] overflow-hidden @5xl:hidden">
-          <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url("${t.backgroundImage}")` }} />
+          <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url("${moaImage(t.backgroundImage ?? "", MOA_IMAGE_LARGE)}")` }} />
           <div className="absolute inset-0 bg-[var(--moa-bg)] opacity-25" />
         </div>
       )}
@@ -384,7 +385,7 @@ export function MoaPageView({
 function Avatar({ page, className, imgClassName = "" }: { page: MoaPageView; className: string; imgClassName?: string }) {
   if (page.avatarUrl) {
     // eslint-disable-next-line @next/next/no-img-element
-    return <img src={page.avatarUrl} alt="" className={`shrink-0 rounded-full bg-[var(--moa-card)] object-cover ${className} ${imgClassName}`} />;
+    return <img src={moaImage(page.avatarUrl, MOA_IMAGE_SMALL)} alt="" className={`shrink-0 rounded-full bg-[var(--moa-card)] object-cover ${className} ${imgClassName}`} />;
   }
   return (
     <div className={`grid shrink-0 place-items-center rounded-full bg-[var(--moa-card)] font-bold ${className}`}>
