@@ -258,3 +258,16 @@ export interface MoaPageView {
   /** 상품 번호 (0069) — productKey(몰, 상품 번호) → #N. 카드 배지 · 번호 검색 · 댓글 자동화 번호 줄이 같이 쓴다 */
   productNumbers?: Record<string, number>;
 }
+
+/** 공개 페이지 그룹 선택란 한 칸 — 이름이 보이는 그룹 · "최근 소개한 상품" 구역 (2026-12-02) */
+export interface SectionNavItem {
+  id: string;
+  title: string;
+  /** 구역 안 상품 수(0이면 안 보인다) */
+  count: number;
+}
+
+/** 그룹 선택란이 스크롤해 갈 구역 요소 id — 서버(본문)와 브라우저(선택란)가 같이 쓴다 */
+export function sectionDomId(blockId: string): string {
+  return `moa-sec-${blockId}`;
+}

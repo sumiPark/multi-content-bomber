@@ -2,8 +2,19 @@ import type { CSSProperties, ReactNode } from "react";
 import { AtSign, BookOpen, Globe, Mail, MessageCircle, Music2, Phone, Play, Store } from "lucide-react";
 import { formatPrice, numberedCards, visibleBlocks, type VisibleBlock } from "@/lib/moa/status";
 import { FONT_STACK, radiusPx, themeColors } from "@/lib/moa/theme";
-import { linkStyleOf, parseVideoLink, parseYoutube, SOCIAL_LABEL, STICKER_COLOR, type MoaPageView, type SocialType, type Sticker } from "@/lib/moa/types";
-import { MoaNumberSearch } from "./moa-number-search";
+import {
+  linkStyleOf,
+  parseVideoLink,
+  parseYoutube,
+  sectionDomId,
+  SOCIAL_LABEL,
+  STICKER_COLOR,
+  type MoaPageView,
+  type SectionNavItem,
+  type SocialType,
+  type Sticker,
+} from "@/lib/moa/types";
+import { MoaPageBody } from "./moa-page-body";
 
 // 모아링크 공개 페이지 본문. 공개 주소(app/m/[slug])와 편집 화면 미리보기가 같이 쓴다.
 // 훅을 쓰지 않는 컴포넌트라 서버 · 클라이언트 어디서나 그린다. 방문 · 노출 · 클릭 기록은 MoaTracker가 따로 붙인다.
@@ -45,7 +56,10 @@ export function MoaPageView({
   const cover = t.header === "cover" && t.coverImage ? t.coverImage : null;
   const showAvatar = !cover || t.showAvatar;
   // 배경 이미지 위에 바로 놓이는 글자(프로필 · 제목 블록 · 섹션 제목)는 배경색 판을 깔아 읽히게 한다.
-  const plate = hasImage ? "rounded-[var(--moa-card-r)] bg-[color-mix(in_srgb,var(--moa-bg)_72%,transparent)] backdrop-blur-sm" : "";
+  // 웹(@5xl)에서는 배경 이미지를 깔지 않아서 판도 걷는다.
+  const plate = hasImage
+    ? "rounded-[var(--moa-card-r)] bg-[color-mix(in_srgb,var(--moa-bg)_72%,transparent)] backdrop-blur-sm @5xl:bg-transparent @5xl:backdrop-blur-none"
+    : "";
 
   const style = {
     "--moa-bg": t.background,
@@ -77,14 +91,20 @@ export function MoaPageView({
   // 배경 이미지 위에서도 보이는 선 색
   const lineColor = "border-[color-mix(in_srgb,var(--moa-text)_22%,transparent)]";
 
+  // 그룹 선택란에 넣을 구역 — 이름이 보이는 그룹 · "최근 소개한 상품" 구역 (renderBlock이 그리면서 모은다)
+  const sections: (SectionNavItem & { group: boolean })[] = [];
+
   const renderBlock = (b: VisibleBlock): ReactNode => {
     switch (b.kind) {
       case "GROUP": {
         // 그룹(0066) — 편집용 묶음. 방문자 화면은 안의 블록을 그대로 그리고, 고르면 그룹 이름을 위에 보인다.
         const children = (b.children ?? []).map(renderBlock).filter(Boolean);
         if (children.length === 0) return null;
+        if (b.data.showTitle && b.title) {
+          sections.push({ id: b.id, title: b.title, count: (b.children ?? []).filter((c) => c.kind === "PRODUCT").length, group: true });
+        }
         return (
-          <div key={b.id} className="flex flex-col gap-3">
+          <div key={b.id} id={sectionDomId(b.id)} className="flex flex-col gap-3">
             {b.data.showTitle && b.title && (
               <h2 className={hasImage ? `mt-2 self-start px-3 py-1 text-base font-bold ${plate}` : "mt-2 px-1 text-base font-bold"}>{b.title}</h2>
             )}
@@ -268,8 +288,9 @@ export function MoaPageView({
       case "AUTO_SECTION": {
         if (auto.length === 0) return null;
         const grid = b.data.layout === "grid";
+        sections.push({ id: b.id, title: b.title || "최근 소개한 상품", count: auto.length, group: false });
         return (
-          <section key={b.id} data-moa-block={b.id} className="pt-2">
+          <section key={b.id} id={sectionDomId(b.id)} data-moa-block={b.id} className="pt-2">
             <h2 className={hasImage ? `mb-2 inline-block px-3 py-1 text-base font-bold ${plate}` : "mb-2 px-1 text-base font-bold"}>
               {b.title || "최근 소개한 상품"}
             </h2>
@@ -285,6 +306,9 @@ export function MoaPageView({
   };
 
   const rendered = main.map(renderBlock).filter(Boolean);
+  // 그룹 선택란 — 이름 보이는 그룹이 하나라도 있고, 고를 구역이 둘 이상일 때만(하나뿐이면 누를 일이 없다)
+  const nav: SectionNavItem[] =
+    sections.length >= 2 && sections.some((x) => x.group) ? sections.map(({ id, title, count }) => ({ id, title, count })) : [];
   // 번호 검색 (0069) — 번호가 붙은 상품이 있을 때만. 결과 카드는 목록과 같은 모양 · 같은 클릭 기록 주소.
   const searchItems = numberedCards(page, now).map(({ no, block }) => ({
     no,
@@ -292,45 +316,52 @@ export function MoaPageView({
     node: <ProductCard b={block} no={no} href={href(block.id)} buttonClass={buttonClass} layout="list" />,
   }));
 
+  const header = cover ? (
+    // 커버형 — 커버 이미지를 칸 폭 끝까지 채우고, 프로필 사진은 작게 아래 가장자리에 걸친다.
+    // 이름 · 소개는 커버 아래(배경색이나 배경 이미지 위)에 놓여, 배경 이미지가 있으면 판을 깐다.
+    // 웹(@5xl)은 왼쪽 칸 안에 둥근 커버로 두고 왼쪽 정렬.
+    <header className="mb-2 flex flex-col items-center text-center @5xl:items-start @5xl:text-left">
+      <div
+        role="img"
+        aria-label={`${page.title || page.slug} 커버 이미지`}
+        className="-mx-4 aspect-[3/2] self-stretch bg-[var(--moa-line)] bg-cover bg-center @5xl:mx-0 @5xl:rounded-[var(--moa-card-r)]"
+        style={{ backgroundImage: `url("${cover}")` }}
+      />
+      {showAvatar && <Avatar page={page} className="relative -mt-[38px] size-[76px] border-4 border-[var(--moa-bg)] text-xl @5xl:ml-4" />}
+      <div className={`flex flex-col items-center @5xl:items-start ${showAvatar ? "mt-2" : "mt-4"} ${hasImage ? `px-4 py-3 ${plate} @5xl:px-0` : ""}`}>
+        <h1 className="text-xl font-bold">{page.title || `@${page.slug}`}</h1>
+        {page.bio && <p className="mt-1.5 max-w-[360px] text-sm whitespace-pre-line text-[var(--moa-muted)]">{page.bio}</p>}
+      </div>
+    </header>
+  ) : (
+    <header className={`mb-2 flex flex-col items-center text-center @5xl:items-start @5xl:text-left ${hasImage ? `px-4 py-5 ${plate} @5xl:px-0 @5xl:py-0` : ""}`}>
+      {/* 가운데형은 예전 그대로 — 사진에만 얇은 테두리. 웹은 왼쪽 칸 위에 왼쪽 정렬. */}
+      <Avatar page={page} className="size-24 text-2xl" imgClassName="border border-[var(--moa-line)]" />
+      <h1 className="mt-3 text-xl font-bold">{page.title || `@${page.slug}`}</h1>
+      {page.bio && <p className="mt-1.5 max-w-[360px] text-sm whitespace-pre-line text-[var(--moa-muted)]">{page.bio}</p>}
+    </header>
+  );
+
   return (
-    <div style={style} className="min-h-[var(--moa-vh)]">
+    // @container — 휴대폰 · 웹 배치를 화면 폭이 아니라 이 칸의 폭으로 나눈다(편집 미리보기 틀에서는 늘 휴대폰 모양).
+    <div style={style} className="@container min-h-[var(--moa-vh)]">
       {/* 배경 이미지는 페이지 길이가 아니라 화면 높이에 맞춰 붙여 둔다 — 스크롤해도 그대로라 9:16 한 장으로 만들 수 있다.
-          배경색을 살짝 덮어 글자 대비를 지킨다. */}
+          배경색을 살짝 덮어 글자 대비를 지킨다. 웹(@5xl)에서는 세로 이미지가 크게 늘어나 흐려져서 배경색만 쓴다. */}
       {hasImage && (
-        <div aria-hidden className="pointer-events-none sticky top-0 -mb-[var(--moa-vh)] h-[var(--moa-vh)] overflow-hidden">
+        <div aria-hidden className="pointer-events-none sticky top-0 -mb-[var(--moa-vh)] h-[var(--moa-vh)] overflow-hidden @5xl:hidden">
           <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url("${t.backgroundImage}")` }} />
           <div className="absolute inset-0 bg-[var(--moa-bg)] opacity-25" />
         </div>
       )}
       {page.noticeText && <NoticeBar text={page.noticeText} url={linkBase ? page.noticeUrl : null} />}
-      <div className={`relative mx-auto flex w-full max-w-[480px] flex-col gap-3 px-4 pb-12 ${cover ? "" : "pt-10"}`}>
-        {cover ? (
-          // 커버형 — 커버 이미지를 칸 폭 끝까지 채우고, 프로필 사진은 작게 아래 가장자리에 걸친다.
-          // 이름 · 소개는 커버 아래(배경색이나 배경 이미지 위)에 놓여, 배경 이미지가 있으면 판을 깐다.
-          <header className="mb-2 flex flex-col items-center text-center">
-            <div
-              role="img"
-              aria-label={`${page.title || page.slug} 커버 이미지`}
-              className="-mx-4 aspect-[3/2] self-stretch bg-[var(--moa-line)] bg-cover bg-center"
-              style={{ backgroundImage: `url("${cover}")` }}
-            />
-            {showAvatar && <Avatar page={page} className="relative -mt-[38px] size-[76px] border-4 border-[var(--moa-bg)] text-xl" />}
-            <div className={`flex flex-col items-center ${showAvatar ? "mt-2" : "mt-4"} ${hasImage ? `px-4 py-3 ${plate}` : ""}`}>
-              <h1 className="text-xl font-bold">{page.title || `@${page.slug}`}</h1>
-              {page.bio && <p className="mt-1.5 max-w-[360px] text-sm whitespace-pre-line text-[var(--moa-muted)]">{page.bio}</p>}
-            </div>
-          </header>
-        ) : (
-          <header className={`mb-2 flex flex-col items-center text-center ${hasImage ? `px-4 py-5 ${plate}` : ""}`}>
-            {/* 가운데형은 예전 그대로 — 사진에만 얇은 테두리 */}
-            <Avatar page={page} className="size-24 text-2xl" imgClassName="border border-[var(--moa-line)]" />
-            <h1 className="mt-3 text-xl font-bold">{page.title || `@${page.slug}`}</h1>
-            {page.bio && <p className="mt-1.5 max-w-[360px] text-sm whitespace-pre-line text-[var(--moa-muted)]">{page.bio}</p>}
-          </header>
-        )}
-        {/* 검색 중에는 목록을 숨긴다(검색창이 목록을 children으로 받아 결과만 보인다) */}
-        {searchItems.length > 0 ? <MoaNumberSearch items={searchItems}>{rendered}</MoaNumberSearch> : rendered}
-        {rendered.length === 0 && emptyHint ? <p className="py-10 text-center text-sm text-[var(--moa-muted)]">{emptyHint}</p> : null}
+      {/* 휴대폰: 480px 한 줄. 웹(@5xl, 1024px 이상): 왼쪽 고정 칸 300px + 오른쪽 목록 640px, 가운데로 모음. */}
+      <div
+        className={`relative mx-auto flex w-full max-w-[480px] flex-col gap-3 px-4 pb-12 ${cover ? "" : "pt-10"} @5xl:grid @5xl:max-w-[1040px] @5xl:grid-cols-[300px_minmax(0,640px)] @5xl:items-start @5xl:justify-center @5xl:gap-x-12 @5xl:px-10 @5xl:pt-12`}
+      >
+        <MoaPageBody header={header} items={searchItems} nav={nav}>
+          {rendered}
+          {rendered.length === 0 && emptyHint ? <p className="py-10 text-center text-sm text-[var(--moa-muted)]">{emptyHint}</p> : null}
+        </MoaPageBody>
       </div>
     </div>
   );
@@ -396,7 +427,7 @@ function NoticeBar({ text, url }: { text: string; url: string | null }) {
       <span className="contents motion-reduce:hidden">{item(true)}</span>
     </span>
   );
-  const cls = "relative mx-auto block max-w-[480px] overflow-hidden bg-[var(--moa-accent)] py-2 text-[var(--moa-on-accent)]";
+  const cls = "relative mx-auto block max-w-[480px] overflow-hidden bg-[var(--moa-accent)] py-2 text-[var(--moa-on-accent)] @5xl:max-w-none";
   return url ? (
     <a href={url} rel="noopener" className={cls}>
       {body}
