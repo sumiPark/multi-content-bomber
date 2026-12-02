@@ -35,6 +35,21 @@ export function publicUrl(slug: string): string {
   return `${MOA_ORIGIN}/${slug}`;
 }
 
+/**
+ * 계정 프로필에 넣을 주소 — 편집 화면 · 목록의 "주소 복사"가 이걸 복사한다.
+ * 틱톡 계정이면 ?via=tiktok을 붙인다: 아이폰 틱톡 앱 브라우저는 브라우저 정보에 앱 이름이 없어(2026-12-02 실측)
+ * 방문을 틱톡으로 구분할 수 없어서, 주소에 붙은 표시로 유입 경로를 센다(lib/moa/in-app.ts cleanVia).
+ * 캠페인 링크 · QR(다른 곳에 붙이는 주소)과 새 탭 열기는 publicUrl 그대로.
+ */
+export function profileLinkUrl(slug: string, platform: string | null | undefined): string {
+  return platform === "TIKTOK" ? `${publicUrl(slug)}?via=tiktok` : publicUrl(slug);
+}
+
+/** 화면에 보일 주소(https:// 뺌) */
+export function displayUrl(url: string): string {
+  return url.replace(/^https?:\/\//, "");
+}
+
 /** 공개 도메인을 연결하기 전에도 열어 볼 수 있는 앱 안 주소 */
 export function appPreviewPath(slug: string): string {
   return `/m/${slug}`;

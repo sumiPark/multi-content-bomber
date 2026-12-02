@@ -5,7 +5,7 @@ import type { MoaHistoryEntry } from "@/components/moa/moa-history";
 import { getCurrentProfile, getServerSupabase, getSessionUser } from "@/lib/auth";
 import type { MoaPendingLink } from "@/components/moa/block-list";
 import { loadPageView, loadStatusMap, productKey } from "@/lib/moa/load";
-import { publicUrl } from "@/lib/moa/slug";
+import { profileLinkUrl, publicUrl } from "@/lib/moa/slug";
 import { pageDetailStats, pageTotals, rangeStart, rollupToday } from "@/lib/moa/stats";
 import { createServiceClient } from "@/lib/supabase/service";
 
@@ -198,6 +198,7 @@ export default async function Page({ params, searchParams }: Props) {
       page={page}
       tab={tab}
       url={publicUrl(page.slug)}
+      profileUrl={profileLinkUrl(page.slug, account?.platform)}
       accountName={account?.display_name ?? null}
       organizationId={profile.organization_id}
       canManage={canManage}

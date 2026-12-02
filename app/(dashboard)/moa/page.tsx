@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { MoaListPage, type MoaAccountRow } from "@/components/moa/moa-list-page";
 import { getCurrentProfile, getServerSupabase, getSessionUser } from "@/lib/auth";
 import { productKey } from "@/lib/moa/load";
-import { publicUrl } from "@/lib/moa/slug";
+import { profileLinkUrl } from "@/lib/moa/slug";
 import { pageTotals, rangeStart, rollupToday } from "@/lib/moa/stats";
 import { STATUS_FAIL_ALERT } from "@/lib/moa/status";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -91,7 +91,7 @@ export default async function Page() {
           ? {
               id: p.id,
               slug: p.slug,
-              url: publicUrl(p.slug),
+              url: profileLinkUrl(p.slug, a.platform),
               title: p.title,
               status: p.status,
               totals: totals.get(p.id) ?? { views: 0, visits: 0, clicks: 0, clickVisits: 0 },

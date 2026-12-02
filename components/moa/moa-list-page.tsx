@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { PlatformIcon } from "@/components/ui/platform-icon";
 import { toast } from "@/components/ui/toast";
+import { displayUrl, publicUrl } from "@/lib/moa/slug";
 import { formatRate, rate, type PageTotals } from "@/lib/moa/stats";
 import { PAGE_STATUS_LABEL, type MoaPageStatus } from "@/lib/moa/types";
 
@@ -20,6 +21,7 @@ export interface MoaAccountRow {
   page: {
     id: string;
     slug: string;
+    /** 프로필에 넣을 주소(틱톡 계정이면 ?via=tiktok) — 주소 복사에 쓴다 */
     url: string;
     title: string;
     status: MoaPageStatus;
@@ -129,12 +131,12 @@ export function MoaListPage({ rows, canManage }: { rows: MoaAccountRow[]; canMan
                   <td className="px-3.5">
                     {p ? (
                       <div className="flex items-center gap-1">
-                        <span className="text-ink-2">moa.cuma.co.kr/{p.slug}</span>
+                        <span className="text-ink-2">{displayUrl(p.url)}</span>
                         <Button variant="ghost" size="icon-sm" aria-label="주소 복사" onClick={() => copy(p.url)}>
                           <Copy />
                         </Button>
                         <a
-                          href={p.url}
+                          href={publicUrl(p.slug)}
                           target="_blank"
                           rel="noreferrer"
                           aria-label="새 탭에서 열기"

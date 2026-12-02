@@ -10,7 +10,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
 import type { BlockTotals, DayPoint, PageTotals } from "@/lib/moa/stats";
 import type { MoaTheme } from "@/lib/moa/theme";
-import { publicUrl } from "@/lib/moa/slug";
+import { displayUrl, publicUrl } from "@/lib/moa/slug";
 import { PAGE_STATUS_LABEL, type MoaBlockKind, type MoaPageView as PageData } from "@/lib/moa/types";
 import { cn } from "@/lib/utils";
 import { BlockList, type MoaPendingLink } from "./block-list";
@@ -46,6 +46,7 @@ export function MoaEditor({
   page,
   tab,
   url,
+  profileUrl,
   accountName,
   organizationId,
   canManage,
@@ -60,6 +61,8 @@ export function MoaEditor({
   page: PageData;
   tab: Tab;
   url: string;
+  /** 프로필에 넣을 주소(틱톡 계정이면 ?via=tiktok) — 주소 복사 · 안내에 쓴다 */
+  profileUrl: string;
   accountName: string | null;
   organizationId: string;
   canManage: boolean;
@@ -112,7 +115,7 @@ export function MoaEditor({
 
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(profileUrl);
       toast("주소를 복사했어요.");
     } catch {
       toast("복사하지 못했어요.", "risk");
@@ -132,7 +135,7 @@ export function MoaEditor({
           </div>
           <div className="flex flex-wrap items-center gap-1 text-sm text-muted-foreground">
             {accountName && <span>{accountName} 계정 · </span>}
-            <span className="text-ink-2">moa.cuma.co.kr/{page.slug}</span>
+            <span className="text-ink-2">{displayUrl(profileUrl)}</span>
             <Button variant="ghost" size="icon-sm" aria-label="주소 복사" onClick={copy}>
               <Copy />
             </Button>
@@ -171,7 +174,7 @@ export function MoaEditor({
       {page.status === "DRAFT" && (
         <p className="rounded-lg bg-brand-soft px-4 py-3 text-sm text-ink-2">
           아직 비공개예요. 블록과 디자인을 정리한 뒤 “공개하기”를 누르면 moa.cuma.co.kr/{page.slug}에서 열리고 방문 · 클릭이 집계돼요.
-          공개한 날 {accountName ? `${accountName} 계정` : "이 계정"} 프로필 링크도 이 주소로 바꿔 주세요.
+          공개한 날 {accountName ? `${accountName} 계정` : "이 계정"} 프로필 링크도 {displayUrl(profileUrl)}로 바꿔 주세요.
         </p>
       )}
 
@@ -255,7 +258,7 @@ export function MoaEditor({
           <p>moa.cuma.co.kr/{page.slug}에서 누구나 열 수 있어요.</p>
           <p>
             공개하면 이 계정 댓글 자동화가 첫 댓글 · 답글에 “프로필 링크에서 #번호 검색하면 바로 찾을 수 있어요.” 줄을 붙여요.
-            {accountName ? ` ${accountName} 계정` : " 이 계정"} 프로필 링크가 아직 다른 주소면 손님이 번호를 찾을 수 없으니, 지금 프로필 링크도 이 주소로 바꿔 주세요.
+            {accountName ? ` ${accountName} 계정` : " 이 계정"} 프로필 링크가 아직 다른 주소면 손님이 번호를 찾을 수 없으니, 지금 프로필 링크도 {displayUrl(profileUrl)}로 바꿔 주세요.
           </p>
         </div>
       </ConfirmDialog>

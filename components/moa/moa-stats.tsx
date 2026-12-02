@@ -135,7 +135,7 @@ export function MoaStats({ pageId, stats }: { pageId: string; stats: MoaStatsVie
 
       <section className="overflow-x-auto rounded-lg border bg-card">
         <h2 className="px-4 pt-4 text-sm font-semibold">유입 경로</h2>
-        <p className="px-4 pt-1 text-xs text-muted-foreground">인스타 · 스레드 · 페이스북 · 카카오톡 앱 안에서 열린 방문은 앱 정보로 구분해요. 어느 릴스에서 왔는지는 프로필 링크만으로는 알 수 없어요.</p>
+        <p className="px-4 pt-1 text-xs text-muted-foreground">인스타 · 스레드 · 페이스북 · 카카오톡 · 안드로이드 틱톡 앱 안에서 열린 방문은 앱 정보로 구분해요. 아이폰 틱톡은 앱 정보가 없어, 틱톡 계정 페이지의 복사 주소에 붙는 표시(?via=tiktok)로 구분해요. 어느 릴스에서 왔는지는 프로필 링크만으로는 알 수 없어요.</p>
         <table className="mt-3 w-full min-w-[520px] text-sm">
           <thead className="bg-surface-2 text-left text-xs text-muted-foreground">
             <tr>
