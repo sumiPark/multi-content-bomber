@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { notFound, permanentRedirect } from "next/navigation";
+import { MoaEscape } from "@/components/moa/moa-escape";
 import { MoaPageView } from "@/components/moa/moa-page-view";
 import { MoaTracker } from "@/components/moa/moa-tracker";
 import { getPublicPage } from "@/lib/moa/public";
@@ -75,6 +76,8 @@ export default async function MoaPublicPage({ params }: Props) {
         <>
           <MoaPageView page={page} now={nowMs()} linkBase={onMoaHost ? "/r" : "/api/moa/r"} />
           <MoaTracker pageId={page.id} />
+          {/* 앱 안 브라우저(틱톡 등)면 열자마자 외부 브라우저로 넘긴다 — 틱톡은 앱 안에서 상품 링크를 막는다 */}
+          <MoaEscape />
         </>
       )}
     </main>

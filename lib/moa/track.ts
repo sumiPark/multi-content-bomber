@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { inAppSource } from "@/lib/moa/in-app";
 import { SHOPS, productUrl, type ShopCode } from "@/lib/products/shops";
 
 // 모아링크 방문 · 클릭 기록 도우미 (서버 전용).
@@ -12,13 +13,10 @@ export function isBot(ua: string | null): boolean {
   return !ua || BOT_RE.test(ua);
 }
 
-/** 유입 경로 — 인스타 · 스레드 · 페이스북 앱 안 브라우저는 User-Agent로, 나머지는 referrer로 */
+/** 유입 경로 — 앱 안 브라우저(틱톡 · 인스타 · 스레드 · 카카오톡 등)는 User-Agent로, 나머지는 referrer로 */
 export function detectSource(ua: string | null, referrer: string | null): string {
-  const u = ua ?? "";
-  if (/Barcelona|Threads/i.test(u)) return "threads";
-  if (/Instagram/i.test(u)) return "instagram";
-  if (/FBAN|FBAV|FB_IAB/i.test(u)) return "facebook";
-  if (/KAKAOTALK/i.test(u)) return "kakao";
+  const app = inAppSource(ua);
+  if (app) return app;
   if (!referrer) return "direct";
   let host = "";
   try {
@@ -31,6 +29,7 @@ export function detectSource(ua: string | null, referrer: string | null): string
   if (host.endsWith("facebook.com")) return "facebook";
   if (host.includes("kakao")) return "kakao";
   if (host.endsWith("youtube.com") || host === "youtu.be") return "youtube";
+  if (host.endsWith("tiktok.com")) return "tiktok";
   if (host.endsWith("naver.com")) return "naver";
   if (host.endsWith("cuma.co.kr")) return "direct";
   return "other";

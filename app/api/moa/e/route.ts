@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { cleanVia } from "@/lib/moa/in-app";
 import { cleanCampaign, cleanSession, clientIp, detectSource, isBot, visitorHash } from "@/lib/moa/track";
 import { createServiceClient } from "@/lib/supabase/service";
 
@@ -10,6 +11,8 @@ const bodySchema = z.object({
   pageId: z.string().uuid(),
   s: z.string().optional(),
   c: z.string().optional(),
+  // 앱 안 브라우저에서 외부 브라우저로 넘어온 방문이면 원래 앱(moa-escape가 붙인 ?via=)
+  via: z.string().max(20).optional(),
   ref: z.string().max(1000).optional(),
   events: z
     .array(z.object({ kind: z.enum(["VIEW", "IMPRESSION"]), blockId: z.string().uuid().optional() }))
@@ -44,7 +47,7 @@ export async function POST(request: Request) {
 
     const session = cleanSession(body.s);
     const visitor = visitorHash(clientIp(request.headers), ua);
-    const source = detectSource(ua, body.ref || null);
+    const source = cleanVia(body.via) ?? detectSource(ua, body.ref || null);
     const campaign = cleanCampaign(body.c ?? null);
     const rows = body.events
       .filter((e) => (e.kind === "VIEW" ? true : !!e.blockId && valid.has(e.blockId)))

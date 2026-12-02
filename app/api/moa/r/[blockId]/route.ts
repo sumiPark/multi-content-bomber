@@ -1,6 +1,7 @@
 import { NextResponse, after, type NextRequest } from "next/server";
 import { inSchedule, saleDisplay } from "@/lib/moa/status";
 import { MOA_HOST, publicUrl } from "@/lib/moa/slug";
+import { cleanVia } from "@/lib/moa/in-app";
 import { blockTarget, cleanCampaign, cleanSession, clientIp, detectSource, isBot, visitorHash, withUtm } from "@/lib/moa/track";
 import { parseBlockData, parseVideoLink } from "@/lib/moa/types";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -10,6 +11,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 //   ?i=  SOCIAL 블록의 몇 번째 버튼인지
 //   ?v=1 상품 카드의 영상 링크(0068) — 영상 클릭으로 따로 기록
 //   ?s=  방문 표시(sessionStorage), ?c= 캠페인 링크 값
+//   ?via= 앱 안 브라우저에서 외부 브라우저로 넘어온 방문의 원래 앱(유입 경로로 쓴다)
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -81,7 +83,7 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ blockId
       target: wantVideo ? "video" : "",
       session_id: cleanSession(sp.get("s")) ?? "",
       visitor_hash: visitorHash(clientIp(request.headers), ua),
-      source: detectSource(ua, request.headers.get("referer")),
+      source: cleanVia(sp.get("via")) ?? detectSource(ua, request.headers.get("referer")),
       campaign,
     };
     after(async () => {
