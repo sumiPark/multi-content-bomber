@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NEXT_HASH, escapeSteps, inAppKind } from "@/lib/moa/in-app";
 
-// 모아링크를 앱 안 브라우저(틱톡 · 인스타 · 카카오톡 등)에서 열면 열자마자 외부 브라우저로 넘긴다.
+// 모아링크를 틱톡 앱 안 브라우저에서 열면 열자마자 외부 브라우저로 넘긴다.
+// 틱톡만 한다(사용자 결정, 2026-12-02) — 인스타 · 카카오톡 등은 앱 안에서도 상품 링크가 열려 넘기면 흐름만 끊긴다.
 // 순서 · 판별은 lib/moa/in-app.ts. 시도마다 잠깐 기다려, 페이지가 가려지면(다른 앱이 열림) 멈추고
 // 그대로면(그 브라우저가 없음) 다음 순서로 간다. 다 안 되면 아래쪽에 안내를 띄운다
 // (위쪽은 틱톡 아이폰이 "타사 페이지" 경고를 띄워 가린다 — 2026-12-02 실측).
@@ -73,7 +74,7 @@ export function MoaEscape() {
     const ua = navigator.userAgent;
     const standalone = (navigator as Navigator & { standalone?: boolean }).standalone === true;
     const kind = inAppKind(ua, standalone);
-    if (!kind) {
+    if (kind !== "tiktok") {
       settle("none");
       return;
     }
