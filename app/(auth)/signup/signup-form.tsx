@@ -42,7 +42,7 @@ export function SignupForm() {
         <p className="text-sm text-muted-foreground">{state.message}</p>
       )}
       <Button type="submit" className="w-full" disabled={pending}>
-        {pending ? "가입 중..." : "가입하기"}
+        {pending ? "가입 신청 중..." : "가입 신청"}
       </Button>
     </form>
   );

@@ -140,6 +140,9 @@ export async function previewCheckAction(
   if (!parsed.success) return { ok: false, error: "잘못된 입력" };
   const user = await getSessionUser();
   if (!user) return { ok: false, error: "로그인이 필요합니다." };
+  // 승인된 사람만(0073) — 규칙은 service 키로 읽어 RLS가 걸러 주지 않는다
+  const profile = await getCurrentProfile();
+  if (!profile?.organization_id) return { ok: false, error: "소속된 조직이 없습니다." };
 
   const { data, error } = await createServiceClient()
     .from("content_rules")

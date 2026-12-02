@@ -567,6 +567,16 @@ export async function regenerateCaptionsAction(
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "로그인이 필요합니다." };
 
+  // 승인된 사람만 AI를 부른다(0073) — 예전엔 로그인만 보고 OpenAI를 부른 뒤 저장 단계에서야 막혔다
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("organization_id")
+    .eq("id", user.id)
+    .maybeSingle();
+  if (!profile?.organization_id) {
+    return { ok: false, error: "소속된 조직이 없습니다." };
+  }
+
   let presetInstructions: string | undefined;
   if (parsed.data.presetId) {
     const { data: preset } = await supabase

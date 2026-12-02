@@ -1,5 +1,6 @@
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
+import type { MemberStatus } from "@/lib/members";
 
 /**
  * React 요청 단위 메모이즈 헬퍼.
@@ -32,16 +33,23 @@ export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
 export interface ProfileSummary {
   organization_id: string | null;
   role: "ADMIN" | "MANAGER" | "STAFF";
+  status: MemberStatus;
 }
 
+// 가입 승인제(0073) — 승인 전 · 거절된 사람은 조직이 없는 것으로 돌려준다.
+// 모든 화면이 조직이 없으면 /onboarding(승인 대기 화면)으로 보내고, 액션은 조직 · 권한 확인에서 막힌다.
+// DB의 current_org_id()도 승인된 사람만 조직을 돌려줘 RLS가 같이 막는다.
 export const getCurrentProfile = cache(async (): Promise<ProfileSummary | null> => {
   const supabase = await getServerSupabase();
   const user = await getSessionUser();
   if (!user) return null;
   const { data } = await supabase
     .from("profiles")
-    .select("organization_id, role")
+    .select("organization_id, role, status")
     .eq("id", user.id)
     .maybeSingle();
-  return (data as ProfileSummary | null) ?? null;
+  if (!data) return null;
+  const status = data.status as MemberStatus;
+  if (status !== "APPROVED") return { organization_id: null, role: "STAFF", status };
+  return { organization_id: data.organization_id, role: data.role, status };
 });

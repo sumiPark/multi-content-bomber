@@ -1925,6 +1925,8 @@ export type Database = {
       }
       profiles: {
         Row: {
+          approved_at: string | null
+          approved_by: string | null
           avatar_url: string | null
           created_at: string
           email: string | null
@@ -1932,9 +1934,12 @@ export type Database = {
           id: string
           organization_id: string | null
           role: Database["public"]["Enums"]["user_role"]
+          status: string
           updated_at: string
         }
         Insert: {
+          approved_at?: string | null
+          approved_by?: string | null
           avatar_url?: string | null
           created_at?: string
           email?: string | null
@@ -1942,9 +1947,12 @@ export type Database = {
           id: string
           organization_id?: string | null
           role?: Database["public"]["Enums"]["user_role"]
+          status?: string
           updated_at?: string
         }
         Update: {
+          approved_at?: string | null
+          approved_by?: string | null
           avatar_url?: string | null
           created_at?: string
           email?: string | null
@@ -1952,6 +1960,7 @@ export type Database = {
           id?: string
           organization_id?: string | null
           role?: Database["public"]["Enums"]["user_role"]
+          status?: string
           updated_at?: string
         }
         Relationships: [
@@ -3722,6 +3731,15 @@ export type Database = {
       }
     }
     Functions: {
+      approve_member: {
+        Args: { p_role?: Database["public"]["Enums"]["user_role"]; p_user: string }
+        Returns: undefined
+      }
+      reject_member: { Args: { p_user: string }; Returns: undefined }
+      set_member_role: {
+        Args: { p_role: Database["public"]["Enums"]["user_role"]; p_user: string }
+        Returns: undefined
+      }
       accept_invitation: { Args: { p_token: string }; Returns: string }
       add_series_episode: {
         Args: {

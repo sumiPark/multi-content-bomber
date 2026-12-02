@@ -3,6 +3,7 @@ import { getCurrentProfile, getServerSupabase, getSessionUser } from "@/lib/auth
 import { isConfirmDue } from "@/lib/automation/deadline";
 import { kstDate } from "@/lib/automation/time";
 import { AUTO_CONTENT_PAUSED } from "@/lib/paused";
+import { createServiceClient } from "@/lib/supabase/service";
 
 export default async function DashboardLayout({
   children,
@@ -14,12 +15,17 @@ export default async function DashboardLayout({
   // No user yet (e.g. mid-redirect from a protected page) — render bare.
   if (!user) return <>{children}</>;
 
-  const [failedJobCount, confirmDueCount, org, profileScoredAt, automationAlertCount] = await Promise.all([
+  // 승인 전 · 거절된 사람(0073)은 메뉴 없이 승인 대기 화면만 본다
+  const profile = await getCurrentProfile();
+  if (!profile?.organization_id) return <>{children}</>;
+
+  const [failedJobCount, confirmDueCount, org, profileScoredAt, automationAlertCount, pendingMemberCount] = await Promise.all([
     loadFailedJobCount(),
     loadConfirmDueCount(),
     loadOrganization(),
     loadProfileScoredAt(),
     loadAutomationAlertCount(),
+    profile.role === "ADMIN" ? loadPendingMemberCount() : Promise.resolve(0),
   ]);
 
   return (
@@ -31,6 +37,7 @@ export default async function DashboardLayout({
       role={org?.role ?? null}
       analyticsUpdatedAt={profileScoredAt}
       automationAlertCount={automationAlertCount}
+      pendingMemberCount={pendingMemberCount}
     >
       {children}
     </SidebarShell>
@@ -112,6 +119,16 @@ async function loadProfileScoredAt(): Promise<string | null> {
     .limit(1)
     .maybeSingle();
   return data?.finished_at ?? null;
+}
+
+// 사이드바 "사용자 관리" 뱃지 — 승인을 기다리는 가입 신청 수(관리자에게만). 대기 중인 사람은 조직이 없어
+// RLS로는 안 보여서 service_role로 센다(호출 전에 관리자인지 확인했다). 못 읽으면 뱃지 없음.
+async function loadPendingMemberCount(): Promise<number> {
+  const { count } = await createServiceClient()
+    .from("profiles")
+    .select("id", { count: "exact", head: true })
+    .eq("status", "PENDING");
+  return count ?? 0;
 }
 
 // 사이드바 조직 카드(조직 이름 + 내 역할). 못 읽어도 화면은 그대로 뜬다.

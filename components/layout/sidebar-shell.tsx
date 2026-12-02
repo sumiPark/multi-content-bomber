@@ -25,6 +25,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  UserCheck,
   Video,
   Wand2,
   XIcon,
@@ -37,8 +38,8 @@ import { cn } from "@/lib/utils";
 // 앱 셸 — DESIGN.md 6장(Marketing Hub와 같은 구조): 240px 사이드바(로고 → 조직 카드 → 메뉴 묶음 → 사용자) +
 // 60px 상단바(화면 이름 · 상태). 1024px 미만은 사이드바를 왼쪽에서 여는 260px 패널로.
 
-// count = 배포 관리 실패 건수, soon = 준비 중, new = 마지막으로 본 뒤 새 결과(파란 점)
-type BadgeKind = "count" | "soon" | "new" | "confirm" | "attention";
+// count = 배포 관리 실패 건수, soon = 준비 중, new = 마지막으로 본 뒤 새 결과(파란 점), members = 승인 대기 가입 신청 수
+type BadgeKind = "count" | "soon" | "new" | "confirm" | "attention" | "members";
 
 // "새 결과" 점 — 그 화면을 마지막으로 연 시각을 이 브라우저에 기억한다(사람마다 · 기기마다).
 const SEEN_KEY = "mcb:analytics-seen-at";
@@ -66,6 +67,8 @@ interface NavItem {
   label: string;
   icon: ComponentType<{ className?: string }>;
   badgeKind?: BadgeKind;
+  // 관리자에게만 보이는 메뉴(사용자 관리)
+  adminOnly?: boolean;
 }
 
 interface NavGroup {
@@ -144,6 +147,8 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/accounts", label: "계정 연동", icon: Link2 },
       { href: "/presets", label: "AI 프리셋", icon: Sparkles },
+      // 가입 승인 · 관리자 지정(0073) — 관리자만
+      { href: "/members", label: "사용자 관리", icon: UserCheck, badgeKind: "members", adminOnly: true },
     ],
   },
 ];
@@ -200,6 +205,8 @@ interface SidebarShellProps {
   analyticsUpdatedAt?: string | null;
   // 댓글 · DM 자동화에서 사람이 볼 일(확인 필요 · 멈춤 · 실패) 수
   automationAlertCount?: number;
+  // 승인을 기다리는 가입 신청 수(관리자에게만 0보다 크다)
+  pendingMemberCount?: number;
   children: React.ReactNode;
 }
 
@@ -211,9 +218,11 @@ export function SidebarShell({
   role,
   analyticsUpdatedAt = null,
   automationAlertCount = 0,
+  pendingMemberCount = 0,
   children,
 }: SidebarShellProps) {
   const pathname = usePathname();
+  const groups = VISIBLE_GROUPS.map((g) => ({ ...g, items: g.items.filter((it) => !it.adminOnly || role === "ADMIN") }));
   // 서버에서는 null(점 없음) → 브라우저에서 기억한 시각과 비교
   const seenAt = useSyncExternalStore(subscribeSeen, readSeen, () => null);
   const onAnalytics = isActive(pathname, "/analytics");
@@ -262,6 +271,14 @@ export function SidebarShell({
         </span>
       );
     }
+    if (item.badgeKind === "members") {
+      if (pendingMemberCount <= 0) return null;
+      return (
+        <span aria-label={`승인 대기 ${pendingMemberCount}명`} className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-warn px-1.5 text-xs leading-5 font-semibold text-white tabular-nums">
+          {pendingMemberCount > 99 ? "99+" : pendingMemberCount}
+        </span>
+      );
+    }
     if (item.badgeKind === "new") {
       if (!analyticsNew) return null;
       return (
@@ -286,7 +303,7 @@ export function SidebarShell({
 
   const navContent = (
     <nav aria-label="주요 메뉴" className="flex flex-col gap-3">
-      {VISIBLE_GROUPS.map((group, idx) => (
+      {groups.map((group, idx) => (
         <div key={group.label ?? `top-${idx}`} className="flex flex-col gap-px">
           {group.label && (
             <p className="px-2.5 py-1 text-xs font-semibold text-faint">

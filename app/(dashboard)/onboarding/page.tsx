@@ -1,43 +1,47 @@
 import { redirect } from "next/navigation";
+import { signOut } from "@/app/(auth)/actions";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getCurrentProfile, getSessionUser } from "@/lib/auth";
-import { mustOk } from "@/lib/supabase/result";
-import { createServiceClient } from "@/lib/supabase/service";
 
 /**
- * 단일 공유 워크스페이스 정책.
+ * 승인 대기 화면 (가입 승인제, 0073).
  *
- * 모든 가입자는 DB 트리거(handle_new_user)가 가입 즉시 공유 워크스페이스에
- * ADMIN으로 배정한다. 따라서 별도 온보딩 화면(생성/초대 합류)은 없다.
- *
- * 이 라우트는 트리거 도입 이전에 만들어진 레거시 계정 등 organization_id가
- * 비어 있는 드문 경우를 위한 자가치유 경로다 — service_role로 공유 조직에
- * 합류시킨 뒤 대시보드로 보낸다. (각 보호 페이지가 org 없는 사용자를 여기로
- * 보내므로, 리다이렉트 루프를 막으려면 여기서 반드시 org를 채워야 한다.)
+ * 새 가입자는 관리자가 승인하기 전까지 조직이 없다. 모든 보호 화면이 조직 없는 사용자를 여기로 보낸다.
+ * 예전에는 여기서 service_role로 공유 조직에 바로 합류시켰는데(자가치유), 그러면 승인 없이 들어오게 돼서 없앴다.
+ * 승인되면 대시보드로 보낸다. 레이아웃은 승인 전 사용자에게 사이드바를 그리지 않는다.
  */
 export default async function OnboardingPage() {
   const user = await getSessionUser();
   if (!user) redirect("/login");
 
   const profile = await getCurrentProfile();
-  if (!profile?.organization_id) {
-    const service = createServiceClient();
-    const { data: org } = await service
-      .from("organizations")
-      .select("id")
-      .order("created_at", { ascending: true })
-      .limit(1)
-      .maybeSingle();
-    if (org) {
-      // 실패한 채 "/"로 보내면 다시 여기로 돌아와 리다이렉트 루프가 된다 — 오류 화면으로 멈춘다
-      mustOk(
-        await service
-          .from("profiles")
-          .update({ organization_id: org.id, role: "ADMIN" })
-          .eq("id", user.id),
-        "공유 워크스페이스 합류",
-      );
-    }
-  }
+  if (profile?.organization_id) redirect("/");
 
-  redirect("/");
+  const rejected = profile?.status === "REJECTED";
+
+  return (
+    <main className="flex min-h-svh items-center justify-center px-4 py-12">
+      <Card className="w-full max-w-sm">
+        <CardHeader>
+          <CardTitle>{rejected ? "가입이 승인되지 않았어요" : "가입 승인을 기다리고 있어요"}</CardTitle>
+          <CardDescription>
+            {rejected
+              ? "관리자가 가입 신청을 승인하지 않았어요. 필요하면 관리자에게 문의해 주세요."
+              : "관리자가 승인하면 바로 쓸 수 있어요. 승인된 뒤 이 화면을 새로 고치거나 다시 로그인해 주세요."}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            가입한 이메일 <b className="text-foreground">{user.email ?? "(알 수 없음)"}</b>
+          </p>
+          <form action={signOut}>
+            <Button type="submit" variant="outline" className="w-full">
+              로그아웃
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+    </main>
+  );
 }

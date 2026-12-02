@@ -23,7 +23,7 @@ export default async function SignupPage() {
       <CardHeader>
         <CardTitle>회원가입</CardTitle>
         <CardDescription>
-          가입하면 공유 워크스페이스에 바로 합류합니다.
+          가입하면 관리자가 승인한 뒤 쓸 수 있어요.
         </CardDescription>
       </CardHeader>
       <CardContent>
