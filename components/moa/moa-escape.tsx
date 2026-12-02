@@ -35,6 +35,8 @@ interface Banner {
   menu: boolean;
   /** 다시 시도할 방법이 있는지 */
   canRetry: boolean;
+  /** 복사한 주소를 다른 브라우저에 붙여 넣어도 유입 경로가 이어지게 붙일 앱 이름 */
+  via: string;
 }
 
 /** 주소 복사 — 앱 안 브라우저가 clipboard API를 막으면 예전 방식으로 */
@@ -81,7 +83,7 @@ export function MoaEscape() {
     target.searchParams.set("via", kind);
     const steps = escapeSteps(ua, target.toString(), kind);
     const ios = /iphone|ipad|ipod/i.test(ua);
-    const info: Banner = { ios, menu: !(ios && kind === "tiktok"), canRetry: steps.length > 0 };
+    const info: Banner = { ios, menu: !(ios && kind === "tiktok"), canRetry: steps.length > 0, via: kind };
 
     let active = false;
     let left = false;
@@ -157,11 +159,13 @@ export function MoaEscape() {
     runRef.current?.();
   }, []);
 
+  const via = banner?.via;
   const copy = useCallback(async () => {
     const u = new URL(location.href);
     u.hash = "";
+    if (via) u.searchParams.set("via", via);
     setCopied(await copyText(u.toString()));
-  }, []);
+  }, [via]);
 
   if (!banner) return null;
   const browser = banner.ios ? "사파리" : "브라우저";

@@ -2,7 +2,7 @@
 // 틱톡 앱 브라우저는 첫 페이지에서 링크를 한 번 더 누르면 "브라우저에서 이 링크 열기" 화면으로 막는다(2026-12-02 실측).
 // 그래서 모아링크를 앱 안에서 열면 열자마자 외부 브라우저로 넘긴다(components/moa/moa-escape.tsx).
 //   안드로이드: 삼성 인터넷 → 네이버 웨일 → 크롬 → 기본 브라우저 (없으면 다음)
-//   아이폰:     사파리 → 기본 브라우저(카카오톡 · 라인이 주는 "외부 브라우저로 열기")
+//   아이폰:     사파리 → 기본 브라우저(카카오톡 · 라인이 주는 "외부 브라우저로 열기"). 아이폰 틱톡은 둘 다 막혀 주소 복사 안내만
 // 사용자 결정 순서(2026-12-02). 바꾸기 전에 사용자에게 묻는다.
 
 // 유입 경로 값(moa_events.source)과 같은 이름. 앞에 있는 것부터 본다(스레드 브라우저 정보에 Instagram이 섞일 수 있어 스레드 먼저).
@@ -72,9 +72,10 @@ export function escapeSteps(ua: string, url: string, kind: string): string[] {
   }
   if (/iphone|ipad|ipod/.test(low)) {
     const steps: string[] = [];
-    // 사파리로 바로 여는 주소는 iOS 17부터
+    // 사파리로 바로 여는 주소는 iOS 17부터. 아이폰 틱톡은 자동 · 직접 누르기 모두 막아서(2026-12-02 실측) 시도하지 않고
+    // 바로 안내(주소 복사 → 사파리에 붙여 넣기, 실측 성공)를 띄운다.
     const major = Number(/os (\d+)_/.exec(low)?.[1] ?? 0);
-    if (major >= 17) steps.push(`x-safari-${url}`);
+    if (major >= 17 && kind !== "tiktok") steps.push(`x-safari-${url}`);
     // 기본 브라우저 — 앱이 주는 "외부 브라우저로 열기"가 있을 때만
     if (kind === "kakao") steps.push(`kakaotalk://web/openExternal?url=${encodeURIComponent(url)}`);
     if (kind === "line") steps.push(`${url}${url.includes("?") ? "&" : "?"}openExternalBrowser=1`);
