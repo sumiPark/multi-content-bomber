@@ -44,6 +44,7 @@ import {
   defaultConfig,
   effectiveReplyWhen,
   isTriggerRelevant,
+  moaNumberLine,
   normalizeForPlatform,
   renderText,
   utf8Bytes,
@@ -497,6 +498,21 @@ export function SettingsModal({
           </div>
 
           <ProductField product={product} onChange={pickProduct} error={errors.product} />
+
+          {/* 모아링크 상품 번호 줄 (0069) — 게시물마다 끌 수 있다 */}
+          {product && (c.first.on || c.reply.on) && (
+            <div className="-mt-2 flex flex-col gap-1">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-sm">
+                <input type="checkbox" className="size-4 accent-primary" checked={c.moaNo} onChange={(e) => update((d) => void (d.moaNo = e.target.checked))} />
+                댓글에 모아링크 상품 번호 붙이기
+              </label>
+              <Hint>
+                {c.moaNo
+                  ? `이 상품이 계정 모아링크에 공개돼 있으면 첫 댓글 끝(답글은 프로필을 말하는 문구만)에 “${moaNumberLine(12, platform).replace("12", "번호")}” 줄이 붙어요.`
+                  : "이 게시물에는 번호 줄을 붙이지 않아요. 댓글 문구는 적은 그대로 나가요."}
+              </Hint>
+            </div>
+          )}
 
           {/* 1. 첫 댓글 */}
           <Section

@@ -118,7 +118,7 @@ export function SettingsPreview({
             </Button>
           )}
           {/* 모아링크 상품 번호 (0069) — 실제 번호는 보낼 때 그 계정 모아링크에서 찾는다 */}
-          {product && (c.first.on || showReply) && (
+          {product && c.moaNo && (c.first.on || showReply) && (
             <p className="text-xs text-muted-foreground">
               이 상품이 계정 모아링크에 공개돼 있으면 첫 댓글 끝(답글은 프로필을 말하는 문구만)에 “{moaNumberLine(12).replace("12", "번호")}” 줄이 붙어요.
             </p>

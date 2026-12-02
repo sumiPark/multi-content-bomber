@@ -590,7 +590,7 @@ export async function processEvent(service: Service, eventId: string, opts: { fo
       } else {
         const rendered = withMoaNumber(
           renderText(cfg, text, { productName: product?.name ?? null, username: ev.commenter_username }),
-          await moaNumberFor(service, automation.social_account_id, product),
+          cfg.moaNo ? await moaNumberFor(service, automation.social_account_id, product) : null,
           { platform: account.platform as AutomationPlatform, kind: "reply" },
         );
         try {
@@ -711,7 +711,7 @@ export async function postFirstComment(service: Service, automationId: string): 
     const product = await loadProduct(service, a.product_id);
     const text = withMoaNumber(
       renderText(cfg, cfg.first.text, { productName: product?.name ?? null }),
-      await moaNumberFor(service, a.social_account_id, product),
+      cfg.moaNo ? await moaNumberFor(service, a.social_account_id, product) : null,
       { platform: account.platform as AutomationPlatform, kind: "first" },
     );
     const res =

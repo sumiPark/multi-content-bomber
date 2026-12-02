@@ -58,6 +58,9 @@ export const configSchema = z.object({
     texts: z.array(z.string().max(300)).max(MAX_REPLIES),
   }),
   period: z.object({ days: z.number().int().min(1).max(90), backfill: z.boolean() }),
+  // 모아링크 상품 번호 줄(0069)을 붙일지 — 게시물마다 끌 수 있다(사용자 요청, 2026-12-01).
+  // 이 칸이 생기기 전에 저장한 설정 · 템플릿은 붙이기(true)로 읽는다.
+  moaNo: z.boolean().default(true),
 });
 
 export type AutomationConfig = z.infer<typeof configSchema>;
@@ -123,6 +126,7 @@ export function defaultConfig(
       texts: [...(platform === "YOUTUBE" ? YOUTUBE_REPLIES : platform === "TIKTOK" ? TIKTOK_REPLIES : INSTAGRAM_REPLIES)],
     },
     period: { days: 7, backfill: false },
+    moaNo: true,
   };
   return c;
 }
