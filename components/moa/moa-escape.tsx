@@ -7,8 +7,8 @@ import { NEXT_HASH, escapeSteps, inAppKind } from "@/lib/moa/in-app";
 // 순서 · 판별은 lib/moa/in-app.ts. 시도마다 잠깐 기다려, 페이지가 가려지면(다른 앱이 열림) 멈추고
 // 그대로면(그 브라우저가 없음) 다음 순서로 간다. 다 안 되면 아래쪽에 안내를 띄운다
 // (위쪽은 틱톡 아이폰이 "타사 페이지" 경고를 띄워 가린다 — 2026-12-02 실측).
-// 아이폰 틱톡은 열자마자 사파리로 넘기기가 막히고 위쪽 ··· 메뉴도 없어서, 주소 복사를 먼저 권하고
-// "사파리로 열기"는 사람이 누를 때 다시 시도한다.
+// 안내는 안드로이드에서만 띄운다. 아이폰 틱톡은 사파리로 넘기기는 막지만 앱 안에서 상품 링크는 열린다(2026-12-02 실측) —
+// 아이폰은 사파리로 못 넘기면 조용히 앱 안에 둔다. (아이폰 분기 문구는 다른 앱에서 막힘이 확인되면 다시 쓰려고 남겨 둔다)
 // 방문 기록(moa-tracker)은 결과를 기다렸다가, 외부로 넘어갔으면 앱 안에서는 기록하지 않는다(두 번 세지 않게).
 
 export type EscapeResult = "none" | "left" | "stayed";
@@ -84,6 +84,9 @@ export function MoaEscape() {
     const steps = escapeSteps(ua, target.toString(), kind);
     const ios = /iphone|ipad|ipod/i.test(ua);
     const info: Banner = { ios, menu: !(ios && kind === "tiktok"), canRetry: steps.length > 0, via: kind };
+    const showBanner = () => {
+      if (!ios) setBanner(info);
+    };
 
     let active = false;
     let left = false;
@@ -94,7 +97,7 @@ export function MoaEscape() {
       active = false;
       clearTimeout(timer);
       settle(r);
-      if (r === "stayed") setBanner(info);
+      if (r === "stayed") showBanner();
     };
     const next = () => {
       if (!active) return;
@@ -118,10 +121,10 @@ export function MoaEscape() {
     const onVisibility = () => {
       if (document.visibilityState === "hidden") onLeave();
       // 외부로 넘어갔다가 앱으로 돌아오면 안내를 보여 준다(앱 안에서는 다시 막힐 수 있어서)
-      else if (left) setBanner(info);
+      else if (left) showBanner();
     };
     const onFocus = () => {
-      if (left) setBanner(info);
+      if (left) showBanner();
     };
     // 없는 브라우저 — 앱이 S.browser_fallback_url(같은 페이지 + #moa-next)을 열어 주면 바로 다음으로
     const onHash = () => {
