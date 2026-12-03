@@ -59,9 +59,6 @@ export const configSchema = z.object({
   }),
   // days = null이면 기간 제한 없음 — 끄거나 지울 때까지 계속(사용자 요청, 2026-12-03 · 새 설정 기본값)
   period: z.object({ days: z.number().int().min(1).max(90).nullable(), backfill: z.boolean() }),
-  // 모아링크 상품 번호 줄(0069)을 붙일지 — 게시물마다 끌 수 있다(사용자 요청, 2026-12-01).
-  // 이 칸이 생기기 전에 저장한 설정 · 템플릿은 붙이기(true)로 읽는다.
-  moaNo: z.boolean().default(true),
 });
 
 export type AutomationConfig = z.infer<typeof configSchema>;
@@ -151,7 +148,6 @@ export function defaultConfig(
       texts: [...(platform === "YOUTUBE" ? YOUTUBE_REPLIES : platform === "TIKTOK" ? TIKTOK_REPLIES : INSTAGRAM_REPLIES)],
     },
     period: { days: platform === "YOUTUBE" ? 30 : null, backfill: false },
-    moaNo: true,
   };
   return c;
 }
@@ -194,6 +190,12 @@ export interface RenderContext {
   productName?: string | null;
   productUrl?: string | null; // 상품 페이지 (utm 붙인 주소)
   username?: string | null; // 댓글 단 사람 (없으면 {아이디}님 → 고객님)
+  /**
+   * 모아링크 상품 번호 ({번호안내}) — 숫자면 그 번호로, null이면 줄째 뺀다(모아링크에 번호로 찾히는 카드가 없음).
+   * 주지 않으면(undefined) 화면 미리보기용으로 "#번호"라고 쓴다.
+   */
+  moaNo?: number | null;
+  platform?: AutomationPlatform;
 }
 
 export function firstKeyword(c: AutomationConfig): string {
@@ -202,7 +204,7 @@ export function firstKeyword(c: AutomationConfig): string {
 
 export function renderText(c: AutomationConfig, text: string, ctx: RenderContext): string {
   const user = ctx.username ? `@${ctx.username.replace(/^@/, "")}` : "고객";
-  return text
+  return fillMoaNo(text, ctx)
     .replaceAll("{키워드}", firstKeyword(c))
     .replaceAll("{상품명}", ctx.productName ?? "상품")
     .replaceAll("{상품링크}", ctx.productUrl ?? "")
@@ -215,34 +217,34 @@ export const utf8Bytes = (s: string) => new TextEncoder().encode(s).length;
 export const charCount = (s: string) => [...s].length;
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 모아링크 상품 번호 줄 (0069) — 자동화 상품이 그 계정 공개 모아링크에 번호로 찾히는 카드로 있을 때만
-// 첫 댓글 · 답글 끝에 붙인다(사용자 결정, 2026-12-01). 번호는 서버가 모아링크에서 찾아 넘긴다(lib/moa/numbers.ts).
-//   - 답글은 "프로필"을 말하는 문구에만 붙인다(인스타 기본 답글은 DM 안내라 붙지 않는다)
-//   - 문구에 이미 같은 번호가 있으면 붙이지 않는다
-//   - 틱톡 댓글은 글자 수 상한이 짧아(150자 안팎, 실측 전) 넘으면 짧은 줄로, 그래도 넘으면 붙이지 않는다
+// 모아링크 상품 번호 줄 (0069) — 문구에 {번호안내}를 넣은 자리에만 들어간다(사용자 요청, 2026-12-03).
+// 예전엔 첫 댓글 · 답글 끝에 자동으로 붙였다(2026-12-01). 번호는 보낼 때 서버가 그 계정 공개 모아링크에서 찾고
+// (lib/moa/numbers.ts), 번호로 찾히는 카드가 없으면 {번호안내}가 있던 줄을 뺀다.
 
 // 공식 문서는 없고 여러 안내가 150자(한 곳만 1,200자) — 짧은 쪽이 어느 경우든 안전하다(모아링크 세션 확인, 2026-12-01).
 // 첫 댓글 · 답글 길이 검사(validateConfig)도 이 값을 쓴다.
 export const TIKTOK_COMMENT_MAX_CHARS = 150;
+export const MOA_NO_VAR = "번호안내";
+export const MOA_NO_TOKEN = `{${MOA_NO_VAR}}`;
+// 글자 수 검사에 쓰는 견본 번호
+export const MOA_NO_SAMPLE = 12;
 // 유튜브는 링크가 채널 프로필에 있다
-export const moaNumberLine = (no: number, platform: AutomationPlatform = "INSTAGRAM") =>
+export const moaNumberLine = (no: number | string, platform: AutomationPlatform = "INSTAGRAM") =>
   `${platform === "YOUTUBE" ? "채널 프로필" : "프로필"} 링크에서 #${no} 검색하면 바로 찾을 수 있어요.`;
 
-export function withMoaNumber(
-  text: string,
-  no: number | null,
-  opts: { platform: AutomationPlatform; kind: "first" | "reply" },
-): string {
-  if (!no || !text.trim()) return text;
-  if (new RegExp(`#${no}(?!\\d)`).test(text)) return text;
-  if (opts.kind === "reply" && !text.includes("프로필")) return text;
-  const max = opts.platform === "TIKTOK" ? TIKTOK_COMMENT_MAX_CHARS : Number.POSITIVE_INFINITY;
-  const short = `(${opts.platform === "YOUTUBE" ? "채널 프로필" : "프로필"} 링크 #${no})`;
-  for (const line of [moaNumberLine(no, opts.platform), short]) {
-    const next = `${text} ${line}`;
-    if (charCount(next) <= max) return next;
+/** 이 설정의 문구 어딘가에 {번호안내}가 있는지 — 없으면 보낼 때 번호를 찾지 않는다 */
+export function usesMoaNo(c: AutomationConfig): boolean {
+  const texts = [c.first.text, c.dm.text, c.dm.btnText, c.dm.step1, c.dm.soldout, ...c.reply.texts];
+  return texts.some((t) => t.includes(MOA_NO_TOKEN));
+}
+
+function fillMoaNo(text: string, ctx: RenderContext): string {
+  if (!text.includes(MOA_NO_TOKEN)) return text;
+  if (ctx.moaNo === null) {
+    // 번호가 없으면 {번호안내}만 있던 줄은 줄째, 문장 사이에 있던 건 그 자리만 뺀다
+    return text.replace(/^[ \t]*\{번호안내\}[ \t]*(\r?\n|$)/gm, "").replaceAll(MOA_NO_TOKEN, "");
   }
-  return text;
+  return text.replaceAll(MOA_NO_TOKEN, moaNumberLine(ctx.moaNo ?? "번호", ctx.platform));
 }
 
 // 상품 링크에 붙이는 표시 — 몰 통계에서 DM 유입을 나눠 본다.
@@ -282,7 +284,13 @@ export interface ValidateContext {
 export function validateConfig(c: AutomationConfig, ctx: ValidateContext): ConfigErrors {
   const E: ConfigErrors = {};
   const p = ctx.product;
-  const sample: RenderContext = { productName: p?.name ?? "상품", productUrl: p ? withUtm(p.url, ctx.platform, "dm") : "", username: "sample_user" };
+  const sample: RenderContext = {
+    productName: p?.name ?? "상품",
+    productUrl: p ? withUtm(p.url, ctx.platform, "dm") : "",
+    username: "sample_user",
+    moaNo: MOA_NO_SAMPLE,
+    platform: ctx.platform,
+  };
 
   if (!c.first.on && !c.dm.on && !c.reply.on) E.first = "켜진 기능이 없어요. 하나 이상 켜 주세요.";
   if (c.first.on && !c.first.text.trim()) E.first = "첫 댓글 문구를 넣어 주세요.";

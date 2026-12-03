@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { MOA_NO_VAR } from "@/lib/post-automations/config";
 import { cn } from "@/lib/utils";
 import { Switch, Thumb } from "./shared";
 import type { ProductView } from "./types";
@@ -129,12 +130,20 @@ export function TextField({
     const el = ref.current;
     const s = el?.selectionStart ?? value.length;
     const e = el?.selectionEnd ?? value.length;
-    const piece = `{${token}}`;
-    onChange(value.slice(0, s) + piece + value.slice(e));
+    const before = value.slice(0, s);
+    const after = value.slice(e);
+    let piece = `{${token}}`;
+    // 모아링크 번호 안내는 한 문장이라 커서 자리와 상관없이 따로 한 줄로 넣는다(글 옆이 아니라 아래로)
+    if (token === MOA_NO_VAR) {
+      if (before && !before.endsWith("\n")) piece = `\n${piece}`;
+      if (after && !after.startsWith("\n")) piece = `${piece}\n`;
+    }
+    const caret = before.length + (piece.endsWith("\n") ? piece.length - 1 : piece.length);
+    onChange(before + piece + after);
     requestAnimationFrame(() => {
       if (!el) return;
       el.focus();
-      el.setSelectionRange(s + piece.length, s + piece.length);
+      el.setSelectionRange(caret, caret);
     });
   }
   return (

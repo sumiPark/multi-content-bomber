@@ -45,12 +45,14 @@ import {
   PRIVATE_REPLY_WINDOW_DAYS,
   configSchema,
   effectiveReplyWhen,
+  MOA_NO_TOKEN,
   renderText,
   shopHomeUrl,
-  withMoaNumber,
+  usesMoaNo,
   withUtm,
   type AutomationConfig,
   type AutomationPlatform,
+  type RenderContext,
 } from "./config";
 import { matchComment } from "./match";
 
@@ -412,7 +414,7 @@ export async function handleIncomingComment(
 
 function buildDm(
   cfg: AutomationConfig,
-  ctx: { productName: string | null; productUrl: string | null; username: string | null },
+  ctx: RenderContext,
   urls: Map<number, string>,
   eventId: string,
   soldOut: boolean,
@@ -508,6 +510,8 @@ export async function processEvent(
   const dmDue = ev.dm_status === "PENDING" || (opts.force && ev.dm_status === "UNKNOWN");
   // DM을 보낼 차례면 저장된 판매 상태 대신 몰에 지금 상태를 묻는다(10분 안에 확인했으면 그 결과, 실패하면 저장된 상태) — 2026-12-03
   if (product && dmDue) product.soldOut = await isSoldOutNow(service, opts.stock ?? newStockChecker(), product);
+  // 모아링크 상품 번호 — 문구에 {번호안내}를 넣었을 때만 찾는다
+  const moaNo = usesMoaNo(cfg) ? await moaNumberFor(service, automation.social_account_id, product) : null;
 
   // ── DM ──
   let dmJustSent = false;
@@ -533,6 +537,8 @@ export async function processEvent(
       productName: product?.name ?? null,
       productUrl: product ? withUtm(product.url, "INSTAGRAM", "dm", `mcb_${automation.id.slice(0, 8)}`) : null,
       username: ev.commenter_username,
+      moaNo,
+      platform: "INSTAGRAM" as const,
     };
     const built = buildDm(cfg, ctx, urls, ev.id, !!product?.soldOut);
     let out: SendOutcome = await sendPrivateReply(account.platformAccountId, account.token, ev.comment_id, built.message);
@@ -597,11 +603,12 @@ export async function processEvent(
       if (!text) {
         await service.from("post_automation_events").update({ reply_status: "SKIPPED", locked_at: null }).eq("id", ev.id);
       } else {
-        const rendered = withMoaNumber(
-          renderText(cfg, text, { productName: product?.name ?? null, username: ev.commenter_username }),
-          cfg.moaNo ? await moaNumberFor(service, automation.social_account_id, product) : null,
-          { platform: account.platform as AutomationPlatform, kind: "reply" },
-        );
+        const rendered = renderText(cfg, text, {
+          productName: product?.name ?? null,
+          username: ev.commenter_username,
+          moaNo,
+          platform: account.platform as AutomationPlatform,
+        });
         try {
           const res =
             account.platform === "YOUTUBE"
@@ -685,7 +692,8 @@ export async function handleQuickReply(service: Service, args: { igAccountId: st
   const product = await loadProduct(service, automation.product_id);
   const urls = await buttonUrls(service, automation.id);
   const buttons = cfg.dm.buttons.map((b, i) => ({ title: b.label.trim(), url: urls.get(i) ?? "" })).filter((b) => b.title && b.url);
-  const text = renderText(cfg, cfg.dm.btnText, { productName: product?.name ?? null, username: ev.commenter_username });
+  const moaNo = cfg.dm.btnText.includes(MOA_NO_TOKEN) ? await moaNumberFor(service, automation.social_account_id, product) : null;
+  const text = renderText(cfg, cfg.dm.btnText, { productName: product?.name ?? null, username: ev.commenter_username, moaNo, platform: "INSTAGRAM" });
   let out = await sendDirectMessage(account.platformAccountId, account.token, args.senderId, { kind: "button", text, buttons });
   if (!out.ok && !out.unknown && looksLikeFormatRejected(out.apiError)) {
     out = await sendDirectMessage(account.platformAccountId, account.token, args.senderId, {
@@ -718,11 +726,11 @@ export async function postFirstComment(service: Service, automationId: string): 
     }
     const account = await loadAccount(service, a.social_account_id);
     const product = await loadProduct(service, a.product_id);
-    const text = withMoaNumber(
-      renderText(cfg, cfg.first.text, { productName: product?.name ?? null }),
-      cfg.moaNo ? await moaNumberFor(service, a.social_account_id, product) : null,
-      { platform: account.platform as AutomationPlatform, kind: "first" },
-    );
+    const text = renderText(cfg, cfg.first.text, {
+      productName: product?.name ?? null,
+      moaNo: cfg.first.text.includes(MOA_NO_TOKEN) ? await moaNumberFor(service, a.social_account_id, product) : null,
+      platform: account.platform as AutomationPlatform,
+    });
     const res =
       account.platform === "YOUTUBE"
         ? await postVideoComment(account.token, a.platform_post_id!, text)

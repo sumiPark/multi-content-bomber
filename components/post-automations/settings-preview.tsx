@@ -3,7 +3,7 @@
 import { ExternalLink, ImageIcon, MessageCircle, RefreshCw, Send, ShoppingBag } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
-import { effectiveReplyWhen, isTriggerRelevant, moaNumberLine, renderText, withUtm, type AutomationConfig } from "@/lib/post-automations/config";
+import { effectiveReplyWhen, isTriggerRelevant, renderText, usesMoaNo, withUtm, type AutomationConfig } from "@/lib/post-automations/config";
 import { cn } from "@/lib/utils";
 import type { ProductView } from "./types";
 
@@ -117,12 +117,8 @@ export function SettingsPreview({
               다른 답글 보기 ({(replyIdx % texts.length) + 1}/{texts.length})
             </Button>
           )}
-          {/* 모아링크 상품 번호 (0069) — 실제 번호는 보낼 때 그 계정 모아링크에서 찾는다 */}
-          {product && c.moaNo && (c.first.on || showReply) && (
-            <p className="text-xs text-muted-foreground">
-              이 상품이 계정 모아링크에 공개돼 있으면 첫 댓글 끝(답글은 프로필을 말하는 문구만)에 “{moaNumberLine(12).replace("12", "번호")}” 줄이 붙어요.
-            </p>
-          )}
+          {/* 모아링크 상품 번호 (0069) — {번호안내}를 넣었을 때만. 실제 번호는 보낼 때 그 계정 모아링크에서 찾는다 */}
+          {usesMoaNo(c) && <MoaNote />}
         </>
       ) : !c.dm.on ? (
         <Phone>
@@ -164,9 +160,18 @@ export function SettingsPreview({
           <p className="text-xs text-muted-foreground">
             {note} 팔로우하지 않은 사람에게는 메시지 요청함으로 가요.
           </p>
+          {usesMoaNo(c) && <MoaNote />}
         </>
       )}
     </div>
+  );
+}
+
+function MoaNote() {
+  return (
+    <p className="text-xs text-muted-foreground">
+      “#번호”는 보낼 때 계정 모아링크의 상품 번호로 바뀌어요. 모아링크에 이 상품이 없으면 그 줄은 빠져요.
+    </p>
   );
 }
 

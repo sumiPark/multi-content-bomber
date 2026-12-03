@@ -46,6 +46,9 @@ import {
   defaultConfig,
   effectiveReplyWhen,
   isTriggerRelevant,
+  MOA_NO_SAMPLE,
+  MOA_NO_TOKEN,
+  MOA_NO_VAR,
   moaNumberLine,
   normalizeForPlatform,
   periodEnd,
@@ -184,10 +187,10 @@ export function SettingsModal({
   const periodText = unlimited
     ? start
       ? `${monthDay(start)}부터 · 기간 제한 없음`
-      : "발행되면 시작 · 기간 제한 없음"
+      : "게시되면 시작 · 기간 제한 없음"
     : start && end
       ? `${monthDay(start)} ~ ${monthDay(end)}`
-      : `발행되면 ${c.period.days}일 동안`;
+      : `게시되면 ${c.period.days}일 동안`;
 
   function update(fn: (d: AutomationConfig) => void, clear: ConfigErrorKey[] = []) {
     setCfg((prev) => {
@@ -239,7 +242,14 @@ export function SettingsModal({
   }
 
   // 글자 수 — 서버 검사와 같은 견본(sample_user)으로 채운 뒤 센다
-  const sampleCtx = { productName: product?.name ?? "상품", productUrl: product ? withUtm(product.url, "INSTAGRAM", "dm") : "", username: "sample_user" };
+  const sampleCtx = {
+    productName: product?.name ?? "상품",
+    productUrl: product ? withUtm(product.url, "INSTAGRAM", "dm") : "",
+    username: "sample_user",
+    moaNo: MOA_NO_SAMPLE,
+  };
+  // 모아링크 번호 안내 넣기 버튼 — 번호는 상품으로 찾으니 상품을 골랐을 때만
+  const moaVar = product ? [MOA_NO_VAR] : [];
   const bytesCounter = (text: string) => {
     const b = utf8Bytes(renderText(c, text, sampleCtx));
     const over = b > DM_TEXT_MAX_BYTES;
@@ -282,7 +292,7 @@ export function SettingsModal({
     const name = product ? `${product.name} ` : "";
     const out: string[] = [];
     if (c.first.on) {
-      out.push(waiting ? "발행되면 첫 댓글을 달아요." : automation?.firstStatus === "SENT" ? "첫 댓글은 이미 달았어요." : automation?.firstStatus === "FAILED" ? "첫 댓글은 목록에서 다시 시도할 수 있어요." : isEdit ? "저장하면 바로 첫 댓글을 달아요." : "켜면 바로 첫 댓글을 달아요.");
+      out.push(waiting ? "게시되면 첫 댓글을 달아요." : automation?.firstStatus === "SENT" ? "첫 댓글은 이미 달았어요." : automation?.firstStatus === "FAILED" ? "첫 댓글은 목록에서 다시 시도할 수 있어요." : isEdit ? "저장하면 바로 첫 댓글을 달아요." : "켜면 바로 첫 댓글을 달아요.");
     }
     if (c.dm.on) {
       out.push(
@@ -396,7 +406,7 @@ export function SettingsModal({
   const sentenceText = sentence();
   const postTitle = automation ? captionTitle(automation.caption) : target.mode === "new" ? captionTitle(target.post.caption) : "";
   const postedAt = automation ? automation.postedAt : target.mode === "new" ? target.post.timestamp : null;
-  const sub = waiting ? "발행되면 시작해요" : `${postedAt ? `${monthDay(new Date(postedAt))} 게시 · ` : ""}${postTitle}`;
+  const sub = waiting ? "게시되면 시작해요" : `${postedAt ? `${monthDay(new Date(postedAt))} 게시 · ` : ""}${postTitle}`;
   const mediaUrl = target.mode === "new" ? target.post.previewUrl : target.mode === "wizard" ? (target.mediaUrl ?? null) : null;
 
   // ── 칸 내용 ──
@@ -406,7 +416,7 @@ export function SettingsModal({
         label={title}
         value={c.dm.btnText}
         onChange={(v) => update((d) => void (d.dm.btnText = v), ["dm"])}
-        vars={["상품명", "아이디"]}
+        vars={["상품명", "아이디", ...moaVar]}
         counter={charsCounter(c.dm.btnText)}
       />
       <div className="flex flex-col gap-1.5">
@@ -534,19 +544,12 @@ export function SettingsModal({
 
           <ProductField product={product} onChange={pickProduct} error={errors.product} choices={target.mode === "wizard" ? target.choices : undefined} />
 
-          {/* 모아링크 상품 번호 줄 (0069) — 게시물마다 끌 수 있다 */}
-          {product && (c.first.on || c.reply.on) && (
-            <div className="-mt-2 flex flex-col gap-1">
-              <label className="inline-flex cursor-pointer items-center gap-2 text-sm">
-                <input type="checkbox" className="size-4 accent-primary" checked={c.moaNo} onChange={(e) => update((d) => void (d.moaNo = e.target.checked))} />
-                댓글에 모아링크 상품 번호 붙이기
-              </label>
-              <Hint>
-                {c.moaNo
-                  ? `이 상품이 계정 모아링크에 공개돼 있으면 첫 댓글 끝(답글은 프로필을 말하는 문구만)에 “${moaNumberLine(12, platform).replace("12", "번호")}” 줄이 붙어요.`
-                  : "이 게시물에는 번호 줄을 붙이지 않아요. 댓글 문구는 적은 그대로 나가요."}
-              </Hint>
-            </div>
+          {/* 모아링크 상품 번호 줄 (0069) — 자동으로 붙이지 않고 문구에 {번호안내}를 넣은 자리에만(2026-12-03) */}
+          {product && (
+            <Hint className="-mt-2">
+              모아링크 번호 안내가 필요하면 글상자 아래 {MOA_NO_TOKEN}를 눌러 넣어 주세요. 이 상품이 계정 모아링크에 공개돼 있으면 “
+              {moaNumberLine("번호", platform)}”로 바뀌고, 없으면 그 줄은 빠져요. 답글 문구에는 {MOA_NO_TOKEN}를 직접 적어 주세요.
+            </Hint>
           )}
 
           {/* 1. 첫 댓글 */}
@@ -564,7 +567,7 @@ export function SettingsModal({
               label="댓글 문구"
               value={c.first.text}
               onChange={(v) => update((d) => void (d.first.text = v), ["first"])}
-              vars={c.trig.mode === "keyword" ? ["키워드", "상품명"] : ["상품명"]}
+              vars={[...(c.trig.mode === "keyword" ? ["키워드", "상품명"] : ["상품명"]), ...moaVar]}
             />
             {c.trig.mode === "all" && c.first.text.includes("{키워드}") && (
               <div className="flex items-center gap-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2">
@@ -699,7 +702,7 @@ export function SettingsModal({
                 rows={4}
                 value={c.dm.text}
                 onChange={(v) => update((d) => void (d.dm.text = v), ["dm"])}
-                vars={["상품명", "상품링크", "아이디"]}
+                vars={["상품명", "상품링크", "아이디", ...moaVar]}
                 counter={bytesCounter(c.dm.text)}
               />
             )}
@@ -711,7 +714,7 @@ export function SettingsModal({
                   label="글"
                   value={c.dm.step1}
                   onChange={(v) => update((d) => void (d.dm.step1 = v), ["dm"])}
-                  vars={["상품명", "아이디"]}
+                  vars={["상품명", "아이디", ...moaVar]}
                   counter={bytesCounter(c.dm.step1)}
                 />
                 <div className="flex flex-col gap-1.5">
@@ -741,7 +744,7 @@ export function SettingsModal({
                 rows={2}
                 value={c.dm.soldout}
                 onChange={(v) => update((d) => void (d.dm.soldout = v), ["dm"])}
-                vars={["상품명", "아이디"]}
+                vars={["상품명", "아이디", ...moaVar]}
                 placeholder="비워 두면 품절인 동안 멈춰요"
               />
             )}
@@ -843,10 +846,10 @@ export function SettingsModal({
               </div>
               <Hint>
                 {unlimited
-                  ? `${start ? `${monthDay(start)}부터` : "발행되면 그날부터"} 끄거나 지울 때까지 계속 켜 둬요. 기록은 남아요.`
+                  ? `${start ? `${monthDay(start)}부터` : "게시되면 그날부터"} 끄거나 지울 때까지 계속 켜 둬요. 기록은 남아요.`
                   : start && end
                     ? `${monthDay(start)}부터 ${monthDay(end)}까지 켜 두고, 끝나면 저절로 멈춰요. 기록은 남아요.`
-                    : `발행되면 그날부터 ${c.period.days}일 동안 켜 두고, 끝나면 저절로 멈춰요. 기록은 남아요.`}
+                    : `게시되면 그날부터 ${c.period.days}일 동안 켜 두고, 끝나면 저절로 멈춰요. 기록은 남아요.`}
               </Hint>
             </div>
             {!waiting && (
