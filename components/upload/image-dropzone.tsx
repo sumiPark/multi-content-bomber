@@ -25,13 +25,13 @@ const MAX_SIZE = 25 * 1024 * 1024;
 const MAX_VIDEO_SIZE = 300 * 1024 * 1024;
 
 const REJECT_MESSAGES: Record<string, string> = {
-  "file-invalid-type": "지원하지 않는 형식입니다. JPG, PNG, WEBP만 가능합니다.",
-  "file-too-large": "파일이 너무 큽니다. 최대 25MB까지 업로드할 수 있습니다.",
-  "too-many-files": `최대 ${MAX_FILES}장까지 업로드할 수 있습니다.`,
+  "file-invalid-type": "지원하지 않는 형식이에요. JPG, PNG, WEBP만 올릴 수 있어요.",
+  "file-too-large": "파일이 너무 커요. 25MB까지 올릴 수 있어요.",
+  "too-many-files": `${MAX_FILES}장까지 올릴 수 있어요.`,
 };
 const VIDEO_REJECT_MESSAGES: Record<string, string> = {
-  "file-invalid-type": "지원하지 않는 형식입니다. JPG, PNG, WEBP, MP4, MOV만 가능합니다.",
-  "file-too-large": "파일이 너무 큽니다. 사진은 25MB, 영상은 300MB까지 업로드할 수 있습니다.",
+  "file-invalid-type": "지원하지 않는 형식이에요. JPG, PNG, WEBP, MP4, MOV만 올릴 수 있어요.",
+  "file-too-large": "파일이 너무 커요. 사진은 25MB, 영상은 300MB까지 올릴 수 있어요.",
 };
 
 function formatDuration(sec: number): string {
@@ -75,22 +75,25 @@ export function ImageDropzone({ onChange, initialFiles, allowVideo = false }: Im
   const onDrop = useCallback(
     (accepted: File[], rejected: FileRejection[]) => {
       setError(null);
+      const messages: string[] = [];
 
+      // 거절된 파일만 빼고 나머지는 넣는다 — 예전엔 하나만 거절돼도 같이 고른 파일을 모두 버렸다(2026-12-03)
       if (rejected.length > 0) {
         const reason = rejected[0].errors[0];
-        setError(
+        const why =
           (allowVideo ? VIDEO_REJECT_MESSAGES[reason.code] : undefined) ??
-            REJECT_MESSAGES[reason.code] ??
-            reason.message,
-        );
-        return;
+          REJECT_MESSAGES[reason.code] ??
+          reason.message;
+        messages.push(accepted.length > 0 ? `${rejected.length}개 파일은 넣지 않았어요. ${why}` : why);
       }
 
       const remaining = MAX_FILES - filesRef.current.length;
       if (accepted.length > remaining) {
-        setError(`최대 ${MAX_FILES}장까지 업로드할 수 있습니다.`);
+        messages.push(`${MAX_FILES}장까지 올릴 수 있어서 ${accepted.length - remaining}개는 넣지 않았어요.`);
         accepted = accepted.slice(0, remaining);
       }
+      if (messages.length > 0) setError(messages.join(" "));
+      if (accepted.length === 0) return;
 
       const additions: SelectedImage[] = accepted.map((file) => ({
         id: crypto.randomUUID(),
@@ -147,12 +150,12 @@ export function ImageDropzone({ onChange, initialFiles, allowVideo = false }: Im
         <ImageUp className="size-10 text-muted-foreground" />
         <p className="mt-3 text-sm font-medium">
           {files.length >= MAX_FILES
-            ? `${MAX_FILES}장 모두 채웠습니다`
+            ? `${MAX_FILES}장을 모두 채웠어요`
             : isDragActive
-              ? "여기에 놓으세요"
+              ? "여기에 놓아 주세요"
               : allowVideo
-                ? "사진 · 영상을 드래그하거나 클릭하여 업로드"
-                : "이미지를 드래그하거나 클릭하여 업로드"}
+                ? "사진 · 영상을 끌어다 놓거나 눌러서 고르기"
+                : "사진을 끌어다 놓거나 눌러서 고르기"}
         </p>
         <p className="mt-1 text-xs text-muted-foreground">
           {allowVideo
@@ -171,9 +174,9 @@ export function ImageDropzone({ onChange, initialFiles, allowVideo = false }: Im
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <p className="text-sm font-medium">
-              {allowVideo ? "선택한 사진 · 영상" : "선택된 이미지"} ({files.length}/{MAX_FILES}) ·{" "}
+              {allowVideo ? "고른 사진 · 영상" : "고른 사진"} ({files.length}/{MAX_FILES}) ·{" "}
               <span className="text-muted-foreground">
-                드래그로 순서 변경
+                끌어서 순서 바꾸기
               </span>
             </p>
             <Button variant="ghost" size="sm" onClick={clearAll}>
@@ -237,7 +240,8 @@ export function ImageDropzone({ onChange, initialFiles, allowVideo = false }: Im
                   }}
                   onPointerDown={(e) => e.stopPropagation()}
                   aria-label={`${item.file.name} 제거`}
-                  className="absolute right-1 top-1 rounded bg-black/60 p-1 text-white opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100"
+                  // 터치 화면엔 hover가 없어 늘 보이게 한다(pointer-coarse, 2026-12-03)
+                  className="absolute right-1 top-1 rounded bg-black/60 p-1 text-white opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
                 >
                   <XIcon className="size-3" />
                 </button>

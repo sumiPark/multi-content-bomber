@@ -516,7 +516,7 @@ export async function setAutomationActive(id: string, on: boolean): Promise<Acti
   const a = await loadOwnAutomation(service, auth, id);
   if (!a) return { ok: false, error: "설정을 찾을 수 없어요." };
   if (a.status === "ENDED") return { ok: false, error: "기간이 끝난 설정이에요. 설정에서 기간을 늘려 주세요." };
-  if (a.status === "WAITING") return { ok: false, error: "발행을 기다리는 설정이에요. 발행되면 시작해요." };
+  if (a.status === "WAITING") return { ok: false, error: "게시를 기다리는 설정이에요. 게시되면 시작해요." };
 
   if (on) {
     // 게시물이 없는 설정(발행 실패 · 취소 · 틱톡 번호 없음)은 켜도 할 일이 없다 — 다시 발행하거나 게시물을 골라 새로 켠다

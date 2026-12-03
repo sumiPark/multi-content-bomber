@@ -4,6 +4,7 @@ import {
   forwardRef,
   useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
   useMemo,
   useRef,
@@ -53,6 +54,8 @@ interface CaptionResultProps {
   alwaysEditing?: boolean;
   /** 저장 성공 시 부모에게 최신 캡션/저장시각을 알린다 (업로드 마법사 상태 동기화용). */
   onSaved?: (captions: Captions, savedAt: string) => void;
+  /** 카드 제목 — 마법사에서 직접 쓰기면 "캡션"(직접 쓴 글에 "AI 캡션"이 붙지 않게, 2026-12-03) */
+  title?: string;
 }
 
 export interface CaptionResultHandle {
@@ -201,6 +204,7 @@ export const CaptionResult = forwardRef<
     initialEditing = false,
     alwaysEditing = false,
     onSaved,
+    title = "AI 캡션",
   },
   ref,
 ) {
@@ -300,8 +304,8 @@ export const CaptionResult = forwardRef<
     return (
       <Card>
         <CardHeader>
-          <CardTitle>AI 캡션</CardTitle>
-          <CardDescription>저장된 캡션이 없습니다.</CardDescription>
+          <CardTitle>{title}</CardTitle>
+          <CardDescription>저장된 캡션이 없어요.</CardDescription>
         </CardHeader>
       </Card>
     );
@@ -312,11 +316,11 @@ export const CaptionResult = forwardRef<
       <CardHeader>
         <div className="flex items-start justify-between gap-3">
           <div>
-            <CardTitle>AI 캡션</CardTitle>
+            <CardTitle>{title}</CardTitle>
             <CardDescription className="mt-1">
               {alwaysEditing
                 ? "칸을 눌러 바로 고칠 수 있어요. 다음 단계로 넘어가면 저장돼요."
-                : "플랫폼별 결과를 수정할 수 있습니다."}
+                : "플랫폼별 결과를 고칠 수 있어요."}
             </CardDescription>
           </div>
           <div className="flex items-center gap-2">
@@ -402,16 +406,16 @@ export const CaptionResult = forwardRef<
             }}
           >
             {activeTabs.includes("youtube") && (
-              <TabsTrigger value="youtube">YouTube</TabsTrigger>
+              <TabsTrigger value="youtube">유튜브</TabsTrigger>
             )}
             {activeTabs.includes("instagram") && (
-              <TabsTrigger value="instagram">Instagram</TabsTrigger>
+              <TabsTrigger value="instagram">인스타그램</TabsTrigger>
             )}
             {activeTabs.includes("tiktok") && (
-              <TabsTrigger value="tiktok">TikTok</TabsTrigger>
+              <TabsTrigger value="tiktok">틱톡</TabsTrigger>
             )}
             {activeTabs.includes("threads") && (
-              <TabsTrigger value="threads">Threads</TabsTrigger>
+              <TabsTrigger value="threads">스레드</TabsTrigger>
             )}
           </TabsList>
 
@@ -543,8 +547,8 @@ export const CaptionResult = forwardRef<
                     }
                   />
                   <p className="text-xs text-muted-foreground">
-                    해시태그는 본문 안에 #으로 작성하세요. 저장 시 자동으로
-                    추출되어 검색용 메타데이터에 포함됩니다.
+                    해시태그는 본문 안에 #으로 써 주세요. 저장하면 자동으로
+                    뽑아 검색용 정보에 넣어요.
                   </p>
                 </div>
                 <div className="lg:sticky lg:top-4 lg:self-start">
@@ -632,10 +636,12 @@ function Field({
   rows: number;
   onChange: (v: string) => void;
 }) {
+  const id = useId();
   return (
     <div className="space-y-2">
-      <Label>{label}</Label>
+      <Label htmlFor={id}>{label}</Label>
       <Textarea
+        id={id}
         value={value}
         readOnly={readOnly}
         rows={rows}

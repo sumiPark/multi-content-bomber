@@ -27,8 +27,8 @@ const COVER_MAX_EDGE = 1920;
 const COVER_MAX_BYTES = 2 * 1024 * 1024;
 
 const REJECT_MESSAGES: Record<string, string> = {
-  "file-invalid-type": "MP4 또는 MOV 파일만 가능합니다.",
-  "file-too-large": "영상은 800MB 이하여야 합니다.",
+  "file-invalid-type": "MP4 또는 MOV 파일만 올릴 수 있어요.",
+  "file-too-large": "영상은 800MB까지 올릴 수 있어요.",
 };
 
 interface VideoDropzoneProps {
@@ -236,27 +236,27 @@ export function VideoDropzone({
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={coverPreview}
-                alt="선택한 커버 프레임 미리보기"
+                alt="고른 표지 장면 미리보기"
                 className="h-16 w-16 shrink-0 rounded-md object-cover"
               />
             )}
             <div className="min-w-0 flex-1">
               <p className="flex items-center gap-1.5 text-sm font-medium">
                 <ImageIcon className="size-4" />
-                커버 프레임
+                표지 장면
                 {coverSeconds !== null ? (
                   <span className="text-xs font-normal text-muted-foreground">
-                    · 지정됨 {formatTime(coverSeconds)}
+                    · {formatTime(coverSeconds)} 장면
                   </span>
                 ) : (
                   <span className="text-xs font-normal text-muted-foreground">
-                    · 미지정 (기본 프레임)
+                    · 고르지 않음 (플랫폼 기본)
                   </span>
                 )}
               </p>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                원하는 장면에서 멈춘 뒤 버튼을 누르세요. YouTube·Instagram·TikTok
-                커버로 함께 적용됩니다.
+                원하는 장면에서 멈춘 뒤 버튼을 눌러 주세요. 유튜브 · 인스타그램 · 틱톡
+                표지로 함께 써요.
               </p>
             </div>
             <Button
@@ -266,7 +266,7 @@ export function VideoDropzone({
               className="shrink-0"
               onClick={captureCover}
             >
-              현재 장면({formatTime(currentTime)})을 커버로
+              현재 장면({formatTime(currentTime)})을 표지로
             </Button>
           </div>
         )}
@@ -290,7 +290,7 @@ export function VideoDropzone({
                   </span>
                 </p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  따로 만든 표지가 있으면 올려 주세요. YouTube · Instagram · TikTok 모두 고른 장면 대신 이
+                  따로 만든 표지가 있으면 올려 주세요. 유튜브 · 인스타그램 · 틱톡 모두 고른 장면 대신 이
                   이미지를 표지로 써요. 9:16 세로 이미지를 권장해요.
                 </p>
               </div>
@@ -354,7 +354,7 @@ export function VideoDropzone({
         <input {...getInputProps()} />
         <Film className="size-10 text-muted-foreground" />
         <p className="mt-3 text-sm font-medium">
-          {isDragActive ? "여기에 놓으세요" : "영상을 드래그하거나 클릭하여 업로드"}
+          {isDragActive ? "여기에 놓아 주세요" : "영상을 끌어다 놓거나 눌러서 고르기"}
         </p>
         <p className="mt-1 text-xs text-muted-foreground">
           MP4 / MOV · 최대 800MB · 9:16 권장

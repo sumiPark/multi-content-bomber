@@ -224,9 +224,9 @@ export function AutomationDrawer({
                     <MonthDay iso={start} />부터 · 기간 제한 없음
                   </>
                 ) : c.period.days === null ? (
-                  "발행되면 시작 · 기간 제한 없음"
+                  "게시되면 시작 · 기간 제한 없음"
                 ) : (
-                  `발행되면 ${c.period.days}일 동안`
+                  `게시되면 ${c.period.days}일 동안`
                 )}
               </span>
             </div>
@@ -439,7 +439,7 @@ function FirstStatus({ a }: { a: AutomationView }) {
   }
   if (a.firstStatus === "FAILED") return <p className="text-xs text-risk">등록하지 못했어요{a.firstError ? `: ${a.firstError}` : ""}</p>;
   if (a.firstStatus === "PENDING") return <p className="text-xs text-muted-foreground">등록 대기</p>;
-  return <p className="text-xs text-muted-foreground">{a.status === "WAITING" ? "발행되면 등록" : "등록하지 않음"}</p>;
+  return <p className="text-xs text-muted-foreground">{a.status === "WAITING" ? "게시되면 등록" : "등록하지 않음"}</p>;
 }
 
 function DmSummary({ c, R, soldOut }: { c: AutomationConfig; R: (t: string) => string; soldOut: boolean }) {

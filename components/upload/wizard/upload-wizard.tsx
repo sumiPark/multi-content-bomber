@@ -26,6 +26,7 @@ import { ImageDropzone } from "@/components/upload/image-dropzone";
 import { VideoDropzone } from "@/components/upload/video-dropzone";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Label } from "@/components/ui/label";
 import { PlatformIcon } from "@/components/ui/platform-icon";
 import { RelativeTime } from "@/components/ui/relative-time";
@@ -313,6 +314,8 @@ export function UploadWizard({
   // 직접 작성 모드 등에서 카드 안의 "저장"을 누르지 않고 "다음 단계"로 넘어가도
   // 미저장 초안이 확정 저장되도록 CaptionResult에 imperative 접근한다.
   const captionRef = useRef<CaptionResultHandle>(null);
+  // 써 둔 캡션이 있을 때 방법을 바꾸려 하면 확인 창을 띄운다 — 고른 방법을 여기 둔다
+  const [pendingCaptionMode, setPendingCaptionMode] = useState<CaptionMode | null>(null);
 
   const selectedPreset = useMemo(
     () => presets.find((p) => p.id === presetId),
@@ -523,6 +526,13 @@ export function UploadWizard({
 
   // 상품 · 댓글에서 마저 정할 칸 — 키워드 등이 빈 자동화, 시각을 안 고른 "시각 정하기" 카드 공개
   const unfinishedAuto = automationTemplates ? unfinishedAutomations(automations, selectedAccounts) : [];
+  // 다음 화로 올리기로 고른 시리즈 — 마지막 단계 목록과 오른쪽 요약이 같이 쓴다
+  const seriesPicked = seriesRows.flatMap(({ account, options }) => {
+    const o = options.find((x) => x.id === seriesChoice[account.id]);
+    return o
+      ? [{ account: accountLabel(account), name: o.name, no: o.nextEpisodeNo, reply: replyChoice[account.id] === true }]
+      : [];
+  });
   const moaRevealAt =
     !!moaPages &&
     moaLink.products.length > 0 &&
@@ -952,12 +962,18 @@ export function UploadWizard({
       // AI가 쓴 캡션은 다시 만들면 비용이 들어 늘 묻는다. 편집기가 없으면 안전하게 묻는다.
       const hasContent =
         captionMode === "ai" || (captionRef.current?.hasText() ?? true);
-      const ok =
-        !hasContent ||
-        window.confirm(
-          "써 둔 캡션이 있어요. 방법을 바꾸면 지금 캡션이 지워지고 처음부터 다시 써요. 바꿀까요?",
-        );
-      if (!ok) return;
+      // 브라우저 기본 확인 창 대신 공용 확인 창(DESIGN.md 7장 2026-11-04)
+      if (hasContent) {
+        setPendingCaptionMode(next);
+        return;
+      }
+    }
+    applyCaptionMode(next);
+  }
+
+  function applyCaptionMode(next: CaptionMode) {
+    setPendingCaptionMode(null);
+    if (captions) {
       captionsAdjustedRef.current = false;
       platformAddedRef.current = false;
       removedCaptionsRef.current = {};
@@ -1388,12 +1404,7 @@ export function UploadWizard({
                       : null
                   }
                   automations={automationTargets(automations, selectedAccounts).map(([a]) => accountLabel(a))}
-                  series={seriesRows.flatMap(({ account, options }) => {
-                    const o = options.find((x) => x.id === seriesChoice[account.id]);
-                    return o
-                      ? [{ account: accountLabel(account), name: o.name, no: o.nextEpisodeNo, reply: replyChoice[account.id] === true }]
-                      : [];
-                  })}
+                  series={seriesPicked}
                   onEdit={() => moveTo(LINK_STEP)}
                   disabled={completing}
                 />
@@ -1441,7 +1452,26 @@ export function UploadWizard({
               )
             : undefined
         }
+        automationUnfinished={unfinishedAuto.length}
+        seriesSummary={
+          seriesRows.length > 0
+            ? seriesPicked.map((x) => `${x.account} ${x.name} ${x.no}화`)
+            : undefined
+        }
       />
+
+      <ConfirmDialog
+        open={pendingCaptionMode !== null}
+        title="캡션 쓰는 방법을 바꿀까요?"
+        confirmLabel="바꾸기"
+        danger
+        onConfirm={() => pendingCaptionMode && applyCaptionMode(pendingCaptionMode)}
+        onClose={() => setPendingCaptionMode(null)}
+      >
+        <p>
+          써 둔 캡션이 있어요. {pendingCaptionMode === "manual" ? "직접 쓰기" : "AI로 쓰기"}로 바꾸면 지금 캡션이 지워지고 처음부터 다시 써요.
+        </p>
+      </ConfirmDialog>
     </div>
   );
 }
@@ -1573,6 +1603,8 @@ function WizardSummary({
   scheduledAt,
   moaSummary,
   automationSummary,
+  automationUnfinished = 0,
+  seriesSummary,
 }: {
   className?: string;
   stepNo: number;
@@ -1593,6 +1625,10 @@ function WizardSummary({
   moaSummary?: { products: number; pages: string[]; reveal: "POSTED" | "NOW" | "AT"; revealAt: string } | null;
   /** undefined면 줄을 숨김(권한 없음 · 인스타 계정 없음). 켠 계정 이름 목록 */
   automationSummary?: string[];
+  /** 켠 자동화 중 채울 칸이 남은 계정 수 — "시작"으로 세지 않는다(2026-12-03) */
+  automationUnfinished?: number;
+  /** undefined면 줄을 숨김(고른 계정에 시리즈 없음). 다음 화로 올릴 시리즈 목록 */
+  seriesSummary?: string[];
 }) {
   const captionPlatforms = captionPlatformCount(captions);
   const rows: Array<{ label: string; value: React.ReactNode }> = [
@@ -1694,9 +1730,33 @@ function WizardSummary({
                 <span className="text-faint">자동화 안 함</span>
               ) : (
                 <>
-                  계정 {automationSummary.length}곳 · 게시되면 시작
+                  계정 {automationSummary.length}곳 ·{" "}
+                  {automationUnfinished > 0 ? (
+                    <span className="text-warn">{automationUnfinished}곳 설정 필요</span>
+                  ) : (
+                    "게시되면 시작"
+                  )}
                   <span className="block text-xs text-muted-foreground">{automationSummary.join(", ")}</span>
                 </>
+              ),
+          },
+        ]),
+    ...(seriesSummary === undefined
+      ? []
+      : [
+          {
+            label: "시리즈",
+            value:
+              seriesSummary.length === 0 ? (
+                <span className="text-faint">시리즈 아님</span>
+              ) : (
+                <ul className="space-y-1">
+                  {seriesSummary.map((line) => (
+                    <li key={line} className="truncate">
+                      {line}
+                    </li>
+                  ))}
+                </ul>
               ),
           },
         ]),
@@ -2550,6 +2610,7 @@ function Step3Caption({
                 savedAt={savedAt}
                 thumbnails={thumbnailUrls}
                 alwaysEditing
+                title={captionMode === "ai" ? "AI 캡션" : "캡션"}
                 onSaved={(c, at) => {
                   onCaptionsSaved(c);
                   onSavedAtChange(at);
@@ -3036,7 +3097,8 @@ function Step5Schedule({
           <div className="flex gap-2.5 rounded-lg bg-brand-soft px-3.5 py-3 text-sm text-ink-2">
             <Info className="mt-0.5 size-4 shrink-0 text-primary" />
             <p>
-              틱톡은 <b>전체 공개</b>로 바로 올라가요. 비공개로 올리는 선택지는 없어요.
+              {/* 예약 모드에서 "바로 올라가요"는 틀린 말이라 시각을 맞춰 쓴다(2026-12-03) */}
+              틱톡은 {scheduleMode === "scheduled" ? "예약한 시각에 " : ""}<b>전체 공개</b>로 올라가요. 비공개로 올리는 선택지는 없어요.
             </p>
           </div>
         )}

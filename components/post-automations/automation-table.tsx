@@ -101,7 +101,7 @@ export function AutomationTable({
                   ) : c.period.days === null && a.status !== "ENDED" ? (
                     <span className="text-xs text-muted-foreground">제한 없음</span>
                   ) : a.status === "WAITING" ? (
-                    <span className="text-xs text-muted-foreground">발행 후 {c.period.days}일</span>
+                    <span className="text-xs text-muted-foreground">게시 후 {c.period.days}일</span>
                   ) : a.startsAt && periodEnd(c, new Date(a.startsAt)) ? (
                     <MonthDay iso={periodEnd(c, new Date(a.startsAt))!} />
                   ) : (
@@ -120,7 +120,7 @@ export function AutomationTable({
                       onChange={(on) => onToggle(a, on)}
                       label={
                         a.status === "WAITING"
-                          ? "발행되면 시작해요"
+                          ? "게시되면 시작해요"
                           : !a.platformPostId
                             ? "게시된 뒤 켤 수 있어요"
                             : "자동화 켜기"
