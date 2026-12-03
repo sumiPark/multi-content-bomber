@@ -252,7 +252,8 @@ export function UploadWizard({
     draft?.thumbnailUrls ?? [],
   );
   const [captionMode, setCaptionMode] = useState<CaptionMode>(
-    draft?.state.captionMode ?? "ai",
+    // 새로 만들 때는 직접 쓰기가 기본(사용자 요청, 2026-12-03). 임시 저장분은 저장된 방식 그대로
+    draft?.state.captionMode ?? "manual",
   );
   // AI가 다시 써도 인스타 캡션에 남은, 사람이 확인할 표현
   const [captionReviewNotes, setCaptionReviewNotes] = useState<string[]>([]);
@@ -281,6 +282,7 @@ export function UploadWizard({
   // '완료' 재진입 잠금 — state 반영(다음 렌더)보다 먼저 걸린다. 성공하면 페이지를
   // 벗어날 때까지 잠긴 채로 둔다(실패 시에만 해제).
   const completingRef = useRef(false);
+  const manualStartingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   // 직접 작성 모드 등에서 카드 안의 "저장"을 누르지 않고 "다음 단계"로 넘어가도
   // 미저장 초안이 확정 저장되도록 CaptionResult에 imperative 접근한다.
@@ -722,6 +724,9 @@ export function UploadWizard({
   }
 
   async function handleStartManual() {
+    // 자동 시작 효과와 다시 시도 버튼이 겹쳐도 빈 콘텐츠를 두 번 만들지 않는다
+    if (manualStartingRef.current) return;
+    manualStartingRef.current = true;
     setError(null);
     setGenerating(true);
     try {
@@ -742,9 +747,19 @@ export function UploadWizard({
       setSavedAt(result.savedAt);
       setThumbnailUrls(result.thumbnailUrls);
     } finally {
+      manualStartingRef.current = false;
       setGenerating(false);
     }
   }
+
+  // 직접 쓰기는 3단계에 들어오면 바로 빈 캡션을 연다 — '직접 쓰기 시작'을 한 번 더 누르게 하지 않는다(2026-12-03).
+  // 실패하면 다시 돌지 않고 다시 시도 버튼을 보여 준다(의존 값이 그대로라 효과가 반복되지 않는다).
+  useEffect(() => {
+    if (step === 3 && captionMode === "manual" && !captions) {
+      void handleStartManual();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, captionMode, captions]);
 
   // 3단계(캡션) → 4단계로 넘어가기 전, 미저장 편집을 먼저 확정 저장한다.
   async function advanceFromStep3() {
@@ -2161,16 +2176,20 @@ function Step3Caption({
               </div>
             </div>
           ) : (
+            // 직접 쓰기는 3단계에 들어오면 자동으로 빈 캡션을 연다. 여기는 준비 중이거나 실패했을 때만 보인다
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-brand-soft px-3.5 py-3">
               <p className="flex gap-2.5 text-sm text-ink-2">
                 <Info className="mt-0.5 size-4 shrink-0 text-primary" />
-                빈 캡션으로 시작해 플랫폼마다 직접 써요. 중간에 멈추려면 아래
-                &lsquo;임시 저장&rsquo;을 누르세요 — 보관함에서 이어서 할 수 있어요.
+                {generating
+                  ? "빈 캡션을 준비하고 있어요."
+                  : "빈 캡션을 열지 못했어요. 다시 시도해 주세요."}
               </p>
-              <Button onClick={onStartManual} disabled={generating}>
-                <Pencil className="size-4" />
-                {generating ? "준비 중…" : "직접 쓰기 시작"}
-              </Button>
+              {!generating && (
+                <Button onClick={onStartManual}>
+                  <Pencil className="size-4" />
+                  다시 시도
+                </Button>
+              )}
             </div>
           )
         ) : (
