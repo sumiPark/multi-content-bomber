@@ -61,6 +61,16 @@ export interface CaptionResultHandle {
    * 마법사가 "다음 단계"로 넘어가기 전에 직접 작성 초안을 확정 저장하는 용도.
    */
   commit: () => Promise<boolean>;
+  /** 저장 여부와 상관없이 지금 칸에 적힌 글이 하나라도 있으면 true — 빈 캡션이면 지울 때 묻지 않는 데 쓴다 */
+  hasText: () => boolean;
+}
+
+// 초안 어딘가에 공백 아닌 글자가 있는지(제목 · 본문 · 해시태그 · 카테고리 전부)
+function draftHasText(value: unknown): boolean {
+  if (typeof value === "string") return value.trim().length > 0;
+  if (Array.isArray(value)) return value.some(draftHasText);
+  if (value && typeof value === "object") return Object.values(value).some(draftHasText);
+  return false;
 }
 
 type YoutubeDraft = {
@@ -268,8 +278,9 @@ export const CaptionResult = forwardRef<
     ref,
     () => ({
       commit: async () => (dirty ? persist() : true),
+      hasText: () => draftHasText(draft),
     }),
-    [dirty, persist],
+    [dirty, persist, draft],
   );
 
   function handleSave() {

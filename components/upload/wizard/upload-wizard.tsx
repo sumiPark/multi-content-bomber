@@ -773,7 +773,13 @@ export function UploadWizard({
   function handleSwitchCaptionMode(next: CaptionMode) {
     if (next === captionMode) return;
     if (captions) {
-      const ok = window.confirm(
+      // 직접 쓰기로 자동으로 열린 빈 캡션은 지워도 잃을 게 없어 묻지 않는다(2026-12-03).
+      // AI가 쓴 캡션은 다시 만들면 비용이 들어 늘 묻는다. 편집기가 없으면 안전하게 묻는다.
+      const hasContent =
+        captionMode === "ai" || (captionRef.current?.hasText() ?? true);
+      const ok =
+        !hasContent ||
+        window.confirm(
         "이미 작성/생성된 캡션이 있어요. 모드를 바꾸면 기존 내용이 사라지고 처음부터 다시 시작합니다. 계속할까요?",
       );
       if (!ok) return;
