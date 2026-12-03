@@ -70,7 +70,9 @@ interface Search {
 }
 
 // 기본 보기는 판매 중 — 분석 대상이 판매 중 상품뿐이라.
-const stockOf = (sp: Search) => sp.stock ?? "available";
+// 이름으로 찾을 땐 판매 상태를 고르지 않았으면 전체에서 찾는다(2026-12-03) — 인플루언서 이름이 붙은 광고 전용 상품은
+// 목록 비노출(unavailable)로 수집돼, "오성민"을 찾으면 판매 중 1개만 떴다
+const stockOf = (sp: Search) => sp.stock ?? (sp.q?.trim() ? "all" : "available");
 const pageOf = (sp: Search) => Math.max(1, Number(sp.page ?? 1) || 1);
 
 /** 상단 집계 — 몰당 수백 개라 상태 컬럼만 전부 읽어 센다. */

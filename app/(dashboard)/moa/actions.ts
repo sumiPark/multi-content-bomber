@@ -1189,29 +1189,63 @@ export async function searchMoaProducts(input: { query: string }): Promise<Actio
 
     const service = createServiceClient();
     const words = query.split(/\s+/).filter(Boolean).slice(0, 4);
+    // 목록 비노출(unavailable)도 찾는다(2026-12-03) — 인플루언서 이름이 붙은 광고 전용 상품은 목록에 안 보여 수집에선
+    // unavailable이지만 링크로는 살 수 있다. "오성민" 13개 중 10개가 판매 중인데 1개만 떴다.
     let q = service
       .from("products")
       .select("shop_code, shop_product_id, name, price, represent_image_url, stock_status")
-      .neq("stock_status", "unavailable")
       .limit(30);
     for (const w of words) q = q.ilike("name", `%${w.replace(/[%_]/g, "")}%`);
     const { data, error } = await q.order("stock_status", { ascending: true }).order("name", { ascending: true });
     if (error) return { ok: false, error: `상품을 찾지 못했어요: ${error.message}` };
-    return {
-      ok: true,
-      hits: (data ?? [])
-        .filter((p) => isShopCode(p.shop_code))
-        .map((p) => ({
-          shop: p.shop_code as ShopCode,
-          shopName: SHOPS[p.shop_code as ShopCode].name,
-          productId: Number(p.shop_product_id),
-          name: p.name,
-          price: p.price,
-          image: p.represent_image_url,
-          statusLabel: STOCK_LABEL[p.stock_status] ?? p.stock_status,
-          onSale: p.stock_status === "available",
-        })),
-    };
+    const rows = (data ?? []).filter((p) => isShopCode(p.shop_code));
+
+    // 목록 비노출 상품은 수집 값만으론 팔리는지 모른다 — 몰에서 지금 상태를 읽어(링크로 살 수 있는지) 표시하고,
+    // 삭제 · 판매 기간이 끝난 상품은 뺀다. 못 읽으면 수집 값 그대로 둔다.
+    const live = new Map<string, Awaited<ReturnType<typeof fetchLandingProduct>> | "gone">();
+    const hidden = rows.filter((p) => p.stock_status === "unavailable");
+    for (let i = 0; i < hidden.length; i += 6) {
+      await Promise.all(
+        hidden.slice(i, i + 6).map(async (p) => {
+          const key = `${p.shop_code}:${p.shop_product_id}`;
+          try {
+            live.set(key, await fetchLandingProduct(p.shop_code as ShopCode, Number(p.shop_product_id)));
+          } catch (err) {
+            if (err instanceof ShopApiError && (err.status === 400 || err.status === 404)) live.set(key, "gone");
+          }
+        }),
+      );
+    }
+
+    const hits: ProductHit[] = [];
+    for (const p of rows) {
+      const base = {
+        shop: p.shop_code as ShopCode,
+        shopName: SHOPS[p.shop_code as ShopCode].name,
+        productId: Number(p.shop_product_id),
+        name: p.name,
+        price: p.price,
+        image: p.represent_image_url,
+      };
+      const l = live.get(`${p.shop_code}:${p.shop_product_id}`);
+      if (l === "gone") continue;
+      if (l) {
+        if (l.landingStatus === "deleted" || l.landingStatus === "sale_ended") continue;
+        const onSale = l.landingStatus === "on_sale";
+        hits.push({
+          ...base,
+          price: l.price ?? base.price,
+          image: l.representImageUrl ?? base.image,
+          statusLabel: onSale ? "판매 중 · 목록 비노출" : landingLabel(l.landingStatus),
+          onSale,
+        });
+        continue;
+      }
+      hits.push({ ...base, statusLabel: STOCK_LABEL[p.stock_status] ?? p.stock_status, onSale: p.stock_status === "available" });
+    }
+    // 판매 중을 먼저
+    hits.sort((a, b) => Number(b.onSale) - Number(a.onSale));
+    return { ok: true, hits };
   } catch (err) {
     return fail(err);
   }
