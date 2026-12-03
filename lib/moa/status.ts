@@ -64,7 +64,8 @@ export function altActive(b: Pick<MoaBlockView, "alt" | "product">, hideSoldOut:
 
 /**
  * 공개 페이지에 그릴 블록 — 메인 목록과 자동 구역 카드로 나눈다.
- * 자동 구역 카드: 고정 먼저, 그다음 최근 소개 순, 페이지 상한(autoLimit)까지(고정은 상한과 상관없이).
+ * 자동 구역 카드: 고정 먼저, 그다음 최근 소개 순, 개수 제한 없이 전부.
+ * (페이지별 개수 상한 auto_limit은 2026-12-03 사용자 결정으로 없앴다. DB 칸은 남아 있지만 쓰지 않는다.)
  */
 export function visibleBlocks(page: MoaPageView, now: number) {
   const shown: VisibleBlock[] = [];
@@ -86,12 +87,10 @@ export function visibleBlocks(page: MoaPageView, now: number) {
     .sort(byPosition)
     .map((b) => (b.kind === "GROUP" ? { ...b, children: shown.filter((c) => c.groupId === b.id && !c.inAutoSection).sort(byPosition) } : b))
     .filter((b) => b.kind !== "GROUP" || (b.children?.length ?? 0) > 0);
-  const autoAll = shown
+  const auto = shown
     .filter((b) => b.inAutoSection && b.kind === "PRODUCT")
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || Date.parse(b.surfacedAt) - Date.parse(a.surfacedAt));
-  const pinned = autoAll.filter((b) => b.pinned);
-  const rest = autoAll.filter((b) => !b.pinned).slice(0, Math.max(0, page.autoLimit - pinned.length));
-  return { main, auto: [...pinned, ...rest] };
+  return { main, auto };
 }
 
 export interface NumberedCard {

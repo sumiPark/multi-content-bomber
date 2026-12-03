@@ -255,7 +255,6 @@ export interface MoaPageView {
   theme: MoaTheme;
   status: MoaPageStatus;
   hideSoldOut: boolean;
-  autoLimit: number;
   /** 한줄공지 — 비우면 꺼짐 (0066) */
   noticeText: string;
   noticeUrl: string | null;

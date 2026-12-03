@@ -22,7 +22,6 @@ export function SettingsForm({ page, organizationId, canManage }: { page: MoaPag
   const [title, setTitle] = useState(page.title);
   const [bio, setBio] = useState(page.bio);
   const [hideSoldOut, setHideSoldOut] = useState(page.hideSoldOut);
-  const [autoLimit, setAutoLimit] = useState(String(page.autoLimit));
   const [noticeText, setNoticeText] = useState(page.noticeText);
   const [noticeUrl, setNoticeUrl] = useState(page.noticeUrl ?? "");
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +38,6 @@ export function SettingsForm({ page, organizationId, canManage }: { page: MoaPag
         title,
         bio,
         hideSoldOut,
-        autoLimit: Number(autoLimit) || 20,
         noticeText,
         noticeUrl: noticeUrl.trim() || null,
       });
@@ -122,7 +120,7 @@ export function SettingsForm({ page, organizationId, canManage }: { page: MoaPag
           <CardTitle>상품 표시</CardTitle>
           <CardDescription>판매 상태는 3분마다 몰에서 확인해요. 다시 판매되면 품절 때문에 바뀐 카드만 자동으로 돌아와요.</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent>
           <div className="space-y-1.5">
             <p className="text-sm font-medium">품절 · 판매 종료 상품</p>
             <Segmented
@@ -134,10 +132,6 @@ export function SettingsForm({ page, organizationId, canManage }: { page: MoaPag
                 { value: "hide", label: "품절 상품 숨기기" },
               ]}
             />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="moa-limit">최근 소개한 상품 최대 개수 (고정 제외)</Label>
-            <Input id="moa-limit" type="number" min={1} max={100} value={autoLimit} onChange={(e) => setAutoLimit(e.target.value)} className="w-28" />
           </div>
         </CardContent>
       </Card>

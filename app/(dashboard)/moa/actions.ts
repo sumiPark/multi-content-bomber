@@ -197,7 +197,6 @@ const pageSettingsSchema = z.object({
   title: z.string().trim().max(60),
   bio: z.string().trim().max(300),
   hideSoldOut: z.boolean(),
-  autoLimit: z.number().int().min(1).max(100),
   // 한줄공지 (0066) — 문구를 비우면 꺼진다
   noticeText: z.string().trim().max(100, "한줄공지는 100자까지 쓸 수 있어요.").default(""),
   noticeUrl: z.union([z.string().trim().url("공지 링크 주소를 확인해 주세요.").max(500).refine((u) => /^https?:\/\//i.test(u), "공지 링크는 http:// 또는 https://로 시작해야 해요."), z.literal(""), z.null()]).default(null),
@@ -225,7 +224,6 @@ export async function updatePageSettings(input: z.input<typeof pageSettingsSchem
         title: parsed.data.title,
         bio: parsed.data.bio,
         hide_sold_out: parsed.data.hideSoldOut,
-        auto_limit: parsed.data.autoLimit,
         notice_text: parsed.data.noticeText,
         notice_url: parsed.data.noticeText && parsed.data.noticeUrl ? parsed.data.noticeUrl : null,
       })

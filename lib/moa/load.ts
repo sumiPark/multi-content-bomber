@@ -75,7 +75,6 @@ export function toPageView(p: PageRow, blocks: MoaBlockView[], productNumbers?: 
     theme: parseTheme(p.theme),
     status: p.status,
     hideSoldOut: p.hide_sold_out,
-    autoLimit: p.auto_limit,
     noticeText: p.notice_text,
     noticeUrl: p.notice_url,
     blocks,

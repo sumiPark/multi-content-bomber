@@ -201,17 +201,6 @@ export function BlockList({
   }
   const byId = new Map(page.blocks.map((b) => [b.id, b]));
 
-  // 상한을 넘어 안 보이는 카드 (고정 제외, 켜져 있고 판매 상태로 숨지 않은 것 기준)
-  let shownUnpinned = 0;
-  const pinnedCount = auto.filter((b) => b.pinned && b.enabled).length;
-  const overLimit = new Set<string>();
-  for (const b of auto) {
-    if (b.pinned || !b.enabled) continue;
-    if (saleDisplay(b.product?.landingStatus ?? null, page.hideSoldOut).kind === "hidden") continue;
-    shownUnpinned++;
-    if (shownUnpinned > Math.max(0, page.autoLimit - pinnedCount)) overLimit.add(b.id);
-  }
-
   const run = <R extends { ok: true }>(fn: () => Promise<R | { ok: false; error: string }>, done: string | ((res: R) => string)) => {
     start(async () => {
       const res = await fn();
@@ -293,13 +282,6 @@ export function BlockList({
     const from = parentOf(origin, id);
     const to = parentOf(final, id);
     if (from === to && (to === "auto" || (origin[to] ?? []).join(",") === (final[to] ?? []).join(","))) return;
-    // 구역 맨 아래에 넣으면 개수 상한을 넘어 방문자에게 안 보일 수 있다 — 넣을 때 알린다
-    const b = byId.get(id);
-    const hiddenByLimit =
-      to === "auto" &&
-      !!b?.enabled &&
-      auto.filter((a) => !a.pinned && a.enabled && saleDisplay(a.product?.landingStatus ?? null, page.hideSoldOut).kind !== "hidden").length + 1 >
-        Math.max(0, page.autoLimit - pinnedCount);
     start(async () => {
       const res =
         from === to
@@ -312,14 +294,7 @@ export function BlockList({
         toast(res.error, "risk");
         return;
       }
-      if (to === "auto") {
-        return toast(
-          hiddenByLimit
-            ? `최근 소개한 상품 맨 아래에 넣었어요. 구역 개수 상한(고정 외 ${page.autoLimit}개)을 넘어 방문자에게는 안 보여요. 맨 위 고정을 누르면 보여요.`
-            : "최근 소개한 상품 맨 아래에 넣었어요.",
-          hiddenByLimit ? "risk" : "ok",
-        );
-      }
+      if (to === "auto") return toast("최근 소개한 상품 맨 아래에 넣었어요.");
       const group = to === "main" ? null : byId.get(to);
       toast(
         from === to
@@ -445,7 +420,6 @@ export function BlockList({
             {b.product?.landingStatus === "restricted" && <Badge variant="warn">{LANDING_STATUS_LABEL.restricted} · 확인 필요</Badge>}
             {b.product && b.product.failCount >= STATUS_FAIL_ALERT && <Badge variant="destructive">판매 상태 확인 실패</Badge>}
             {b.shopCode && !b.product?.checkedAt && <Badge variant="secondary">판매 상태 확인 전</Badge>}
-            {overLimit.has(b.id) && <Badge variant="secondary">개수 상한 넘어 안 보임</Badge>}
             {shared.length > 0 && (
               <Badge variant="default" title={`같이 들어 있는 페이지: ${shared.join(", ")}`}>
                 공통 블록 · {shared.length + 1}개 페이지
@@ -745,7 +719,7 @@ export function BlockList({
                         </div>
                       )}
                       <p className="border-t px-3 py-2 text-xs text-muted-foreground">
-                        최근 소개 순, 고정한 카드 먼저. 고정 외 최대 {page.autoLimit}개까지 보여요(설정에서 바꿀 수 있어요). 끌어다 넣은 상품은 맨 아래로 들어가요.
+                        최근 소개 순, 고정한 카드 먼저. 개수 제한 없이 모두 보여요. 끌어다 넣은 상품은 맨 아래로 들어가요.
                       </p>
                     </div>
                   )}
