@@ -548,7 +548,7 @@ export function SettingsModal({
           {product && (
             <Hint className="-mt-2">
               모아링크 번호 안내가 필요하면 글상자 아래 {MOA_NO_TOKEN}를 눌러 넣어 주세요. 이 상품이 계정 모아링크에 공개돼 있으면 “
-              {moaNumberLine("번호", platform)}”로 바뀌고, 없으면 그 줄은 빠져요. 답글 문구에는 {MOA_NO_TOKEN}를 직접 적어 주세요.
+              {moaNumberLine("번호", platform)}”로 바뀌고, 없으면 그 줄은 빠져요. 답글은 칸 오른쪽 {MOA_NO_TOKEN}를 누르면 문장 끝에 붙어요.
             </Hint>
           )}
 
@@ -785,6 +785,18 @@ export function SettingsModal({
                   <div key={i} className="flex items-center gap-1.5">
                     <span className="w-[22px] shrink-0 text-right text-xs text-faint">{i + 1}</span>
                     <Input value={t} maxLength={300} onChange={(e) => update((d) => void (d.reply.texts[i] = e.target.value), ["reply"])} />
+                    {/* 모아링크 번호 안내 — 한 줄 칸이라 문장 끝에 붙인다. 이미 넣었으면 끈다 */}
+                    {moaVar.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={t.includes(MOA_NO_TOKEN)}
+                        aria-label={`${i + 1}번 문구에 ${MOA_NO_TOKEN} 넣기`}
+                        onClick={() => update((d) => void (d.reply.texts[i] = `${t.trimEnd()}${t.trim() ? " " : ""}${MOA_NO_TOKEN}`), ["reply"])}
+                        className="h-7 shrink-0 rounded-[6px] border border-dashed border-input bg-card px-2 text-xs whitespace-nowrap text-ink-2 hover:border-primary hover:text-primary disabled:pointer-events-none disabled:opacity-50"
+                      >
+                        {MOA_NO_TOKEN}
+                      </button>
+                    )}
                     <Button
                       variant="ghost"
                       size="icon"
