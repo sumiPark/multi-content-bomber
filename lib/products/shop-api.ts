@@ -187,6 +187,9 @@ export interface ShopProduct {
 /**
  * 판매 상태. 리유 분석 프로젝트의 기준을 따르되, 앱 전용(isAppOnly) 상품은 판매 중으로 본다 —
  * 세 몰 모두 앱에서 팔고, 인스타 영상은 앱 구매로 이어져도 된다.
+ * 목록 노출(isVisibleInList)은 보지 않는다 — 목록에 안 보이는 링크 전용 상품도 링크로 살 수 있으면 판매 중이다.
+ * 목록 노출 여부는 우리 기능과 상관없다(사용자 결정, 2026-12-03 — 예전엔 unavailable로 내려 댓글 · DM 자동화가
+ * 품절로 멈추고 콘텐츠 후보에서 빠졌다).
  */
 function stockStatusOf(d: z.infer<typeof detailSchema>, now: number): StockStatus {
   const sale = d.productSaleType;
@@ -195,7 +198,6 @@ function stockStatusOf(d: z.infer<typeof detailSchema>, now: number): StockStatu
     !!sale.limitedPeriodSaleEndDate &&
     Date.parse(sale.limitedPeriodSaleEndDate) < now;
   const accessible =
-    d.isVisibleInList !== false &&
     !d.deletedAt &&
     !sale?.isCommingSoon &&
     !periodEnded &&
@@ -288,7 +290,7 @@ export interface LandingProduct {
   price: number | null;
   /** 광고 랜딩으로 들어왔을 때의 판매 상태 — 목록 노출 여부는 보지 않는다(landingStatusOf). */
   landingStatus: LandingStatus;
-  /** 수집 · 콘텐츠용 판정(stockStatusOf) — 목록에 안 보이면 unavailable. */
+  /** 수집 · 콘텐츠용 판정(stockStatusOf) — 목록 노출은 보지 않는다(2026-12-03). */
   stockStatus: StockStatus;
   productStatus: string | null;
   hiddenInList: boolean;
@@ -299,7 +301,7 @@ export interface LandingProduct {
 /**
  * 광고 랜딩 기준 판매 상태 (Marketing Hub 상품 점검, 2026-11-23).
  * 광고는 목록에 안 보이는 광고 전용 상품(isVisibleInList=false, 상품명에 인플루언서 이름)으로 보내는 일이 많아,
- * stockStatusOf와 달리 목록 노출 여부로 판매 중이 아니라고 보지 않는다. 링크로 들어온 사람이 살 수 있는지만 본다.
+ * 목록 노출 여부로 판매 중이 아니라고 보지 않는다(stockStatusOf도 2026-12-03부터 같다). 링크로 들어온 사람이 살 수 있는지만 본다.
  */
 export function landingStatusOf(
   d: {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -67,14 +67,14 @@ import {
   type ValidationResult,
 } from "@/lib/upload/validation";
 import { extractFirstFrame } from "@/lib/video/extract-frame";
-import { linkContentToMoa } from "@/app/(dashboard)/moa/actions";
+import { linkContentToMoa, reloadMoaWizardPages } from "@/app/(dashboard)/moa/actions";
 import { toast } from "@/components/ui/toast";
 import type { TemplateView } from "@/components/post-automations/types";
-import { automationTargets, hasAutomatable, type WizardAutomations } from "./automation-box";
+import { automationTargets, hasAutomatable, parseAutomations, type WizardAutomations } from "./automation-box";
 import { LinkStep, unfinishedAutomations } from "./link-step";
 import {
-  EMPTY_MOA_LINK,
   moaTargetAccounts,
+  parseMoaLink,
   type MoaLinkState,
   type MoaWizardPage,
 } from "./moa-link-box";
@@ -182,9 +182,11 @@ export function UploadWizard({
   presets = [],
   seriesOptions = [],
   initialDraft = null,
-  moaPages = null,
+  moaPages: initialMoaPages = null,
   automationTemplates = null,
 }: UploadWizardProps) {
+  // 새 탭에서 모아링크 페이지를 만든 뒤 "다시 확인"으로 바꿀 수 있게 상태로 둔다
+  const [moaPages, setMoaPages] = useState(initialMoaPages);
   const router = useRouter();
   const draft = initialDraft;
   // 이어서 하기: 지금도 고를 수 있는 계정만 되살린다(그 사이 연결이 끊긴 계정은 뺀다).
@@ -198,6 +200,8 @@ export function UploadWizard({
     const active = socialAccounts.filter((a) => a.is_active);
     return active.length === 1 ? [active[0].id] : [];
   });
+  // 열 때 연결이 끊겨 뺀 계정이 있었는지 — 지금 고른 수와 비교하면 사용자가 직접 뺀 것까지 그렇게 알렸다
+  const [droppedOnResume] = useState(() => !!draft && selectedAccountIds.length < draft.state.accountIds.length);
   const [step, setStep] = useState(() =>
     draft ? (selectedAccountIds.length > 0 ? Math.min(draft.state.step, LAST_STEP) : 1) : 1,
   );
@@ -206,6 +210,8 @@ export function UploadWizard({
   function moveTo(next: number) {
     setStep(next);
     setFurthestStep((f) => Math.max(f, next));
+    // 다른 단계에서 난 오류가 따라다니지 않게 단계를 옮기면 지운다(2026-12-03)
+    setError(null);
   }
   const [mediaType, setMediaType] = useState<MediaType>(
     draft?.mediaType ?? "IMAGE",
@@ -288,16 +294,22 @@ export function UploadWizard({
     draft?.draftSavedAt ?? null,
   );
   const [savingDraft, setSavingDraft] = useState(false);
-  // 상품 연결 · 모아링크(0065). 임시 저장에는 넣지 않는다(이어서 할 때 다시 고른다).
-  const [moaLink, setMoaLink] = useState<MoaLinkState>(EMPTY_MOA_LINK);
-  // 댓글 · DM 자동화(0062) — 계정 id → 설정. 임시 저장에는 넣지 않는다(이어서 할 때 다시 정한다).
-  const [automations, setAutomations] = useState<WizardAutomations>({});
+  // 상품 연결 · 모아링크(0065). 임시 저장에도 넣는다(2026-12-03 — 예전엔 이어서 하면 말없이 사라졌다).
+  const [moaLink, setMoaLink] = useState<MoaLinkState>(() => parseMoaLink(draft?.state.moaLink));
+  // 댓글 · DM 자동화(0062) — 계정 id → 설정. 임시 저장에도 넣는다.
+  const [automations, setAutomations] = useState<WizardAutomations>(() => parseAutomations(draft?.state.automations));
   const [completing, setCompleting] = useState(false);
   // '완료' 재진입 잠금 — state 반영(다음 렌더)보다 먼저 걸린다. 성공하면 페이지를
   // 벗어날 때까지 잠긴 채로 둔다(실패 시에만 해제).
   const completingRef = useRef(false);
   const manualStartingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  // 오류는 패널 맨 위에 뜬다 — 아래 버튼을 누르고 실패하면 안 보여서, 생기면 그 자리로 화면을 옮긴다(2026-12-03).
+  // 마지막 단계는 화면이 길어 위로 옮기지 않고 올리기 버튼 옆에 보여 준다.
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error && step !== LAST_STEP) errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [error, step]);
   // 직접 작성 모드 등에서 카드 안의 "저장"을 누르지 않고 "다음 단계"로 넘어가도
   // 미저장 초안이 확정 저장되도록 CaptionResult에 imperative 접근한다.
   const captionRef = useRef<CaptionResultHandle>(null);
@@ -480,6 +492,34 @@ export function UploadWizard({
   }, [mediaType, files, videoFile, validation, usingResumedMedia]);
 
   const canAdvanceStep3 = !!captions;
+
+  // 지금 올릴 사진 · 영상 수 — 이어서 하기로 연 임시 저장분도 센다(새로 고른 파일이 없을 때). 요약 · 미리 보기에 쓴다.
+  const mediaCount =
+    mediaType === "IMAGE"
+      ? files.length || (usingResumedMedia ? mediaPaths.length : 0)
+      : mediaType === "VIDEO"
+        ? videoFile || usingResumedMedia
+          ? 1
+          : 0
+        : 0;
+
+  // 다음 버튼이 막힌 이유 — 버튼 옆에 한 줄로 보여 준다(2026-12-03)
+  const step2Reason = uploading
+    ? null
+    : mediaType !== "TEXT" && mediaCount === 0
+      ? mediaType === "IMAGE"
+        ? "사진을 골라 주세요"
+        : "영상을 골라 주세요"
+      : !validation
+        ? usingResumedMedia
+          ? "새로 고른 계정은 사진 · 영상을 다시 골라야 확인할 수 있어요"
+          : "올릴 수 있는지 확인하는 중…"
+        : !validation.ok
+          ? igCropItems.length > 0 && !igAutoFit && validation.blockedPlatforms.every((p) => p === "INSTAGRAM")
+            ? "인스타그램에 잘라 올릴지 골라 주세요"
+            : "올릴 수 없는 계정이 있어요 · 위 표를 확인해 주세요"
+          : null;
+  const step3Reason = !captions && captionMode === "ai" && !generating ? "캡션을 만든 뒤 넘어갈 수 있어요" : null;
 
   // 상품 · 댓글에서 마저 정할 칸 — 키워드 등이 빈 자동화, 시각을 안 고른 "시각 정하기" 카드 공개
   const unfinishedAuto = automationTemplates ? unfinishedAutomations(automations, selectedAccounts) : [];
@@ -901,8 +941,8 @@ export function UploadWizard({
       const ok =
         !hasContent ||
         window.confirm(
-        "이미 작성/생성된 캡션이 있어요. 모드를 바꾸면 기존 내용이 사라지고 처음부터 다시 시작합니다. 계속할까요?",
-      );
+          "써 둔 캡션이 있어요. 방법을 바꾸면 지금 캡션이 지워지고 처음부터 다시 써요. 바꿀까요?",
+        );
       if (!ok) return;
       captionsAdjustedRef.current = false;
       platformAddedRef.current = false;
@@ -1042,6 +1082,8 @@ export function UploadWizard({
       analyzePaths,
       validation,
       igAutoFit,
+      moaLink,
+      automations,
     };
     const result = await saveDraftAction({
       contentId,
@@ -1081,9 +1123,8 @@ export function UploadWizard({
         <div className="flex gap-2.5 rounded-lg bg-brand-soft px-3.5 py-3 text-sm text-ink-2 lg:col-span-2 xl:col-span-3">
           <Info className="mt-0.5 size-4 shrink-0 text-primary" />
           <p>
-            임시 저장한 콘텐츠를 이어서 하고 있어요. 고른 계정 · 캡션 · 시각이 그대로예요.
-            {selectedAccountIds.length < draft.state.accountIds.length &&
-              " 그 사이 연결이 끊긴 계정은 뺐어요."}
+            임시 저장한 콘텐츠를 이어서 하고 있어요. 고른 계정 · 캡션 · 상품 · 댓글 설정 · 시각이 그대로예요.
+            {droppedOnResume && " 그 사이 연결이 끊긴 계정은 뺐어요."}
           </p>
         </div>
       )}
@@ -1128,10 +1169,11 @@ export function UploadWizard({
           </div>
         </header>
 
-        {error && (
+        {error && step !== LAST_STEP && (
           <div
+            ref={errorRef}
             role="alert"
-            className="mx-4 mt-4 flex gap-2.5 rounded-lg bg-risk-soft px-3.5 py-3 text-sm text-ink-2"
+            className="mx-4 mt-4 flex scroll-mt-24 gap-2.5 rounded-lg bg-risk-soft px-3.5 py-3 text-sm text-ink-2"
           >
             <CircleAlert className="mt-0.5 size-4 shrink-0 text-risk" />
             <p>{error}</p>
@@ -1171,6 +1213,7 @@ export function UploadWizard({
             onPrev={() => moveTo(1)}
             onNext={() => void advanceFromStep2()}
             canAdvance={canAdvanceStep2}
+            blockReason={canAdvanceStep2 ? null : step2Reason}
             usingResumedMedia={usingResumedMedia}
             textAllowed={textAllowed}
             igCropItems={igCropItems}
@@ -1205,6 +1248,7 @@ export function UploadWizard({
             onNext={() => void advanceFromStep3()}
             nextLabel={STEPS.find((s) => s.key === afterCaptionStep)?.label ?? ""}
             canAdvance={canAdvanceStep3}
+            blockReason={step3Reason}
             draftButton={draftButton}
             textOnly={mediaType === "TEXT"}
           />
@@ -1230,6 +1274,19 @@ export function UploadWizard({
                 }}
                 replyChoice={replyChoice}
                 onChangeReply={(accountId, on) => setReplyChoice((prev) => ({ ...prev, [accountId]: on }))}
+                onReloadMoaPages={
+                  moaPages
+                    ? async () => {
+                        const r = await reloadMoaWizardPages().catch((err: unknown) => ({
+                          ok: false as const,
+                          error: err instanceof Error ? err.message : String(err),
+                        }));
+                        if (r.ok) setMoaPages(r.pages);
+                        else toast(`모아링크 페이지를 다시 읽지 못했어요: ${r.error}`, "risk");
+                      }
+                    : undefined
+                }
+                previewUrl={mediaType === "TEXT" ? null : (thumbnailUrls[0] ?? null)}
               />
             </StepBody>
             <StepFooter>
@@ -1262,9 +1319,7 @@ export function UploadWizard({
                 captions={captions}
                 validation={validation}
                 mediaType={mediaType}
-                mediaCount={
-                  mediaType === "IMAGE" ? files.length : videoFile ? 1 : 0
-                }
+                mediaCount={mediaCount}
                 thumbnailUrl={thumbnailUrls[0] ?? null}
                 onJump={moveTo}
                 canComplete={canComplete}
@@ -1280,6 +1335,7 @@ export function UploadWizard({
             onChangeScheduledAt={setScheduledAt}
             onPrev={() => moveTo(afterCaptionStep === LINK_STEP ? LINK_STEP : 3)}
             onComplete={handleComplete}
+            error={error}
             draftButton={draftButton}
             afterSection={
               hasLinkStep ? (
@@ -1318,8 +1374,9 @@ export function UploadWizard({
         internalTitle={internalTitle}
         selectedAccounts={selectedAccounts}
         mediaType={mediaType}
-        fileCount={files.length}
+        mediaCount={mediaCount}
         videoName={videoFile?.name ?? null}
+        resumedMedia={usingResumedMedia}
         captions={captions}
         captionMode={captionMode}
         scheduleMode={scheduleMode}
@@ -1453,8 +1510,9 @@ function WizardSummary({
   internalTitle,
   selectedAccounts,
   mediaType,
-  fileCount,
+  mediaCount,
   videoName,
+  resumedMedia,
   captions,
   captionMode,
   scheduleMode,
@@ -1468,8 +1526,11 @@ function WizardSummary({
   internalTitle: string;
   selectedAccounts: SocialAccountSummary[];
   mediaType: MediaType;
-  fileCount: number;
+  /** 올릴 사진 · 영상 수 — 이어서 하기로 연 임시 저장분 포함 */
+  mediaCount: number;
   videoName: string | null;
+  /** 임시 저장한 사진 · 영상을 그대로 쓰는 중 */
+  resumedMedia: boolean;
   captions: Captions | null;
   captionMode: CaptionMode;
   scheduleMode: ScheduleMode;
@@ -1507,16 +1568,19 @@ function WizardSummary({
         mediaType === "TEXT" ? (
           "글만 (사진 · 영상 없음)"
         ) : mediaType === "IMAGE" ? (
-          fileCount > 0 ? (
-            `사진 ${fileCount}장`
+          mediaCount > 0 ? (
+            <>
+              사진 {mediaCount}장
+              {resumedMedia && <span className="block text-xs text-muted-foreground">임시 저장한 사진</span>}
+            </>
           ) : (
             <span className="text-faint">사진 · 아직 없어요</span>
           )
-        ) : videoName ? (
+        ) : mediaCount > 0 ? (
           <>
             영상 1개
             <span className="block truncate text-xs text-muted-foreground">
-              {videoName}
+              {videoName ?? (resumedMedia ? "임시 저장한 영상" : "")}
             </span>
           </>
         ) : (
@@ -1622,7 +1686,7 @@ function WizardSummary({
         </dl>
       </div>
       <p className="border-t px-4 py-3 text-xs text-muted-foreground">
-        완료하면 배포 관리에서 계정마다 진행을 볼 수 있어요.
+        올린 뒤에는 배포 관리에서 계정마다 진행을 볼 수 있어요.
       </p>
     </aside>
   );
@@ -1754,24 +1818,6 @@ function Step1Accounts({
   return (
     <>
       <StepBody>
-        <div className="max-w-xl space-y-1.5">
-          <FieldLabel htmlFor="internal-title" optional>
-            구분용 이름
-          </FieldLabel>
-          <input
-            id="internal-title"
-            type="text"
-            value={internalTitle}
-            onChange={(e) => onChangeInternalTitle(e.target.value)}
-            maxLength={200}
-            placeholder="예) 한강 카페 1편"
-            className="h-9 w-full rounded-md border border-input bg-card px-3 text-base sm:text-sm"
-          />
-          <p className="text-xs text-muted-foreground">
-            보관함 · 배포 관리에서 찾을 때 쓰는 이름이에요. 게시물에는 보이지 않아요.
-          </p>
-        </div>
-
         {/* 아주 넓은 화면에선 그룹을 두 줄로 나란히 (시안 8 — 계정 고르기 카드) */}
         <div className="grid items-start gap-3 2xl:grid-cols-2">
           {sections.map((section) => {
@@ -1886,14 +1932,36 @@ function Step1Accounts({
             );
           })}
         </div>
+
+        {/* 선택 칸이라 계정 목록 아래에 둔다 — 단계의 할 일(계정 고르기)이 먼저 보이게(2026-12-03) */}
+        <div className="max-w-xl space-y-1.5 border-t pt-5">
+          <FieldLabel htmlFor="internal-title" optional>
+            구분용 이름
+          </FieldLabel>
+          <input
+            id="internal-title"
+            type="text"
+            value={internalTitle}
+            onChange={(e) => onChangeInternalTitle(e.target.value)}
+            maxLength={200}
+            placeholder="예) 한강 카페 1편"
+            className="h-9 w-full rounded-md border border-input bg-card px-3 text-base sm:text-sm"
+          />
+          <p className="text-xs text-muted-foreground">
+            보관함 · 배포 관리에서 찾을 때 쓰는 이름이에요. 게시물에는 보이지 않아요.
+          </p>
+        </div>
       </StepBody>
       <StepFooter>
         <span className="text-xs text-muted-foreground">
-          연결이 끊긴 계정은 고를 수 없어요.
+          {socialAccounts.some((a) => !a.is_active) ? "연결이 끊긴 계정은 고를 수 없어요." : ""}
         </span>
-        <Button onClick={onNext} disabled={!canAdvance}>
-          다음: {STEPS[1].label}
-        </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          {!canAdvance && <span className="text-xs text-warn">올릴 계정을 골라 주세요</span>}
+          <Button onClick={onNext} disabled={!canAdvance}>
+            다음: {STEPS[1].label}
+          </Button>
+        </div>
       </StepFooter>
     </>
   );
@@ -1921,12 +1989,15 @@ function Step2Media({
   onPrev,
   onNext,
   canAdvance,
+  blockReason,
   usingResumedMedia,
   textAllowed,
   igCropItems,
   igAutoFit,
   onChangeIgAutoFit,
 }: {
+  /** 다음 버튼이 막힌 이유 */
+  blockReason: string | null;
   mediaType: MediaType;
   /** 고른 계정이 모두 스레드라 글만 올릴 수 있는지. */
   textAllowed: boolean;
@@ -2020,13 +2091,16 @@ function Step2Media({
         <Button variant="outline" onClick={onPrev} disabled={uploading}>
           이전
         </Button>
-        <Button onClick={onNext} disabled={!canAdvance || uploading}>
-          {uploading
-            ? mediaType === "VIDEO"
-              ? "영상 올리는 중…"
-              : `사진 올리는 중… (${files.length}장)`
-            : `다음: ${STEPS[2].label}`}
-        </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          {blockReason && <span className="text-xs text-warn">{blockReason}</span>}
+          <Button onClick={onNext} disabled={!canAdvance || uploading}>
+            {uploading
+              ? mediaType === "VIDEO"
+                ? "영상 올리는 중…"
+                : `사진 올리는 중… (${files.length}장)`
+              : `다음: ${STEPS[2].label}`}
+          </Button>
+        </div>
       </StepFooter>
     </>
   );
@@ -2224,10 +2298,13 @@ function Step3Caption({
   onPrev,
   onNext,
   canAdvance,
+  blockReason,
   draftButton,
   textOnly,
   nextLabel,
 }: {
+  /** 다음 버튼이 막힌 이유 */
+  blockReason: string | null;
   captions: Captions | null;
   contentId: string | null;
   savedAt: string | null;
@@ -2285,9 +2362,10 @@ function Step3Caption({
               },
             ]}
           />
-          {captions && (
+          {/* 직접 쓰기 빈 캡션은 묻지 않고 바뀌어서, 지워질 글이 확실한 AI 캡션일 때만 알린다(직접 쓴 글은 바꿀 때 묻는다) */}
+          {captions && captionMode === "ai" && (
             <span className="text-xs text-muted-foreground">
-              방법을 바꾸면 지금 쓴 캡션이 지워져요
+              방법을 바꾸면 AI가 쓴 캡션이 지워져요
             </span>
           )}
         </div>
@@ -2434,9 +2512,12 @@ function Step3Caption({
           </Button>
           {draftButton}
         </div>
-        <Button onClick={onNext} disabled={!canAdvance}>
-          다음: {nextLabel}
-        </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          {blockReason && <span className="text-xs text-warn">{blockReason}</span>}
+          <Button onClick={onNext} disabled={!canAdvance}>
+            다음: {nextLabel}
+          </Button>
+        </div>
       </StepFooter>
     </>
   );
@@ -2695,7 +2776,8 @@ function AfterComplete({
   return (
     <div className="space-y-2 border-t pt-5">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-sm font-semibold text-ink-2">완료하면</p>
+        {/* 버튼 이름(바로 올리기 · 예약하기)에 맞춘다 — 예전엔 없는 "완료" 버튼을 가리켰다(2026-12-03) */}
+        <p className="text-sm font-semibold text-ink-2">{scheduleMode === "scheduled" ? "예약하면" : "올리면"}</p>
         <Button variant="ghost" size="sm" onClick={onEdit} disabled={disabled}>
           <Pencil />
           상품 · 댓글 바꾸기
@@ -2719,14 +2801,26 @@ function AfterComplete({
   );
 }
 
-// 자주 쓰는 시각 — 편성 칸(08 · 12 · 18 · 21시)과 같은 시각. 늘 미래가 되도록 내일만 둔다.
+// 자주 쓰는 시각 — 편성 칸(08 · 12 · 18 · 21시)과 같은 시각. 오늘은 30분 넘게 남은 시각만, 내일은 모두(2026-12-03).
 const QUICK_TIMES = [8, 12, 18, 21] as const;
+const QUICK_TODAY_MARGIN_MIN = 30;
 
-function tomorrowAt(hour: number): string {
+function dayAt(dayOffset: 0 | 1, hour: number): string {
   const d = new Date();
-  d.setDate(d.getDate() + 1);
+  d.setDate(d.getDate() + dayOffset);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(hour)}:00`;
+}
+
+// 지금 시각(하루 중 몇 분째) — 오늘 버튼을 고르는 데만 쓴다. 서버 · 첫 화면 그리기에선 null이라 오늘 버튼은
+// 브라우저에서 그린 뒤에 나온다(시간대 · 하이드레이션 차이 없음).
+function subscribeMinute(onChange: () => void) {
+  const t = setInterval(onChange, 30_000);
+  return () => clearInterval(t);
+}
+function minuteOfDay(): number {
+  const d = new Date();
+  return d.getHours() * 60 + d.getMinutes();
 }
 
 function Step5Schedule({
@@ -2741,9 +2835,12 @@ function Step5Schedule({
   onChangeScheduledAt,
   onPrev,
   onComplete,
+  error,
   draftButton,
   afterSection,
 }: {
+  /** 올리기 · 예약이 실패한 이유 — 마지막 단계는 버튼 옆에 보여 준다 */
+  error: string | null;
   /** 계정마다 어떻게 보일지 — 맨 위에 보인다 */
   reviewSection: React.ReactNode;
   /** 막힌 항목(미디어 규격 · 캡션 없음)이 있으면 false — 올리기 버튼을 막는다 */
@@ -2762,8 +2859,15 @@ function Step5Schedule({
   /** 완료하면 일어나는 일 — 상품 · 댓글 단계에서 정한 것 */
   afterSection?: React.ReactNode;
 }) {
-  // 누른 빠른 시각 — 날짜를 직접 바꾸면 해제한다. (값 비교에 현재 시각이 필요 없게 따로 기억)
-  const [quickHour, setQuickHour] = useState<number | null>(null);
+  // 누른 빠른 시각("오늘 18" · "내일 8") — 날짜를 직접 바꾸면 해제한다. (값 비교에 현재 시각이 필요 없게 따로 기억)
+  const [quickKey, setQuickKey] = useState<string | null>(null);
+  const nowMinute = useSyncExternalStore(subscribeMinute, minuteOfDay, () => null);
+  const quickTimes = [
+    ...(nowMinute === null
+      ? []
+      : QUICK_TIMES.filter((h) => h * 60 - nowMinute > QUICK_TODAY_MARGIN_MIN).map((h) => ({ day: 0 as const, h, label: "오늘" }))),
+    ...QUICK_TIMES.map((h) => ({ day: 1 as const, h, label: "내일" })),
+  ];
   // 고른 시각이 이미 지났는지 — 고를 때(이벤트) 계산해 둔다
   const [pastPicked, setPastPicked] = useState(false);
   // 예약을 골랐는데 시각이 비어 있으면 완료를 막는다 — 비어 있으면 바로 올라가 버린다.
@@ -2794,19 +2898,20 @@ function Step5Schedule({
                 자주 쓰는 시각
               </p>
               <div className="flex flex-wrap gap-1.5">
-                {QUICK_TIMES.map((h) => {
-                  const on = quickHour === h && !!scheduledAt;
+                {quickTimes.map(({ day, h, label }) => {
+                  const key = `${day}-${h}`;
+                  const on = quickKey === key && !!scheduledAt;
                   return (
                     <Button
-                      key={h}
+                      key={key}
                       variant="outline"
                       size="sm"
                       aria-pressed={on}
                       disabled={completing}
                       onClick={() => {
-                        setQuickHour(h);
+                        setQuickKey(key);
                         setPastPicked(false);
-                        onChangeScheduledAt(tomorrowAt(h));
+                        onChangeScheduledAt(dayAt(day, h));
                       }}
                       className={cn(
                         "tabular-nums",
@@ -2814,7 +2919,7 @@ function Step5Schedule({
                           "border-primary bg-brand-soft font-semibold text-primary hover:bg-brand-soft",
                       )}
                     >
-                      내일 {String(h).padStart(2, "0")}:00
+                      {label} {String(h).padStart(2, "0")}:00
                     </Button>
                   );
                 })}
@@ -2827,7 +2932,7 @@ function Step5Schedule({
                 type="datetime-local"
                 value={scheduledAt}
                 onChange={(e) => {
-                  setQuickHour(null);
+                  setQuickKey(null);
                   setPastPicked(!!e.target.value && Date.parse(e.target.value) < Date.now());
                   onChangeScheduledAt(e.target.value);
                 }}
@@ -2847,7 +2952,7 @@ function Step5Schedule({
         ) : (
           <div className="flex gap-2.5 rounded-lg bg-brand-soft px-3.5 py-3 text-sm text-ink-2">
             <Send className="mt-0.5 size-4 shrink-0 text-primary" />
-            <p>완료를 누르면 곧 올리기 시작해요. 진행은 배포 관리에서 볼 수 있어요.</p>
+            <p>&lsquo;바로 올리기&rsquo;를 누르면 곧 올라가기 시작해요. 진행은 배포 관리에서 볼 수 있어요.</p>
           </div>
         )}
 
@@ -2869,14 +2974,22 @@ function Step5Schedule({
           </Button>
           {draftButton}
         </div>
-        <Button onClick={onComplete} disabled={!canComplete || completing || missingTime || (scheduleMode === "scheduled" && pastPicked)}>
-          {scheduleMode === "scheduled" ? <CalendarCheck /> : <Send />}
-          {completing
-            ? "등록 중…"
-            : scheduleMode === "scheduled"
-              ? `${selectedAccountCount}개 계정에 예약하기`
-              : `${selectedAccountCount}개 계정에 바로 올리기`}
-        </Button>
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-3">
+          {error && (
+            <p role="alert" className="flex min-w-0 items-start gap-1.5 text-xs text-risk">
+              <CircleAlert className="mt-px size-3.5 shrink-0" />
+              {error}
+            </p>
+          )}
+          <Button onClick={onComplete} disabled={!canComplete || completing || missingTime || (scheduleMode === "scheduled" && pastPicked)}>
+            {scheduleMode === "scheduled" ? <CalendarCheck /> : <Send />}
+            {completing
+              ? "등록 중…"
+              : scheduleMode === "scheduled"
+                ? `${selectedAccountCount}개 계정에 예약하기`
+                : `${selectedAccountCount}개 계정에 바로 올리기`}
+          </Button>
+        </div>
       </StepFooter>
     </>
   );

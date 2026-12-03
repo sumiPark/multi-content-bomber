@@ -62,8 +62,14 @@ export function LinkStep({
   onChangeSeries,
   replyChoice,
   onChangeReply,
+  onReloadMoaPages,
+  previewUrl,
   disabled,
 }: {
+  /** 새 탭에서 모아링크 페이지를 만든 뒤 목록만 다시 읽는다 */
+  onReloadMoaPages?: () => Promise<void>;
+  /** 댓글 · DM 설정 창 미리 보기에 쓸 이 게시물 썸네일 */
+  previewUrl?: string | null;
   /** 1단계에서 고른 계정 */
   accounts: LinkAccount[];
   /** 관리자 · 매니저가 아니면 null — 상품 · 모아링크 칸을 숨긴다 */
@@ -168,6 +174,38 @@ export function LinkStep({
   const moaOn = (a: LinkAccount) => !!moaPages?.[a.id] && !moa.offAccounts.includes(a.id);
   const hasMoaTargets = showMoa && moa.products.length > 0 && accounts.some(moaOn);
 
+  // 댓글 · DM에 쓸 수 없는 상품 — 상품 목록(products)에 없으면 findAutomationProductByShop이 몰에서 읽어 넣는다.
+  // 그래도 못 넣은 상품(몰에서 못 읽음)만 여기서 알린다(2026-12-03).
+  const productKeys = moa.products.map(keyOf).join(",");
+  const [unusable, setUnusable] = useState<string[]>([]);
+  useEffect(() => {
+    if (!showAuto || !productKeys) return;
+    let cancelled = false;
+    void (async () => {
+      const r = await findAutomationProductByShop(moa.products.map((p) => ({ shop: p.shop, productId: p.productId }))).catch(() => null);
+      if (cancelled || !r?.ok) return;
+      const found = new Set(r.products.map((p) => keyOf(p)));
+      setUnusable(moa.products.map(keyOf).filter((k) => !found.has(k)));
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showAuto, productKeys]);
+
+  const [reloading, setReloading] = useState(false);
+  async function reloadPages() {
+    if (!onReloadMoaPages || reloading) return;
+    setReloading(true);
+    await onReloadMoaPages().finally(() => setReloading(false));
+  }
+
+  // 표 위 안내 — 언제 시작하는지. 모아링크 카드 공개 시점은 표 아래에서 따로 정한다.
+  const startsWhenPosted = [showAuto && "댓글 · DM", showSeries && "시리즈"].filter(Boolean) as string[];
+  const tableHint = startsWhenPosted.length
+    ? `${startsWhenPosted.join(" · ")}${showSeries ? "는" : "은"} 게시되면 시작해요${hasMoaTargets ? " · 모아링크 카드는 아래에서 정한 때 공개해요" : ""}`
+    : "고른 상품을 계정 모아링크에 카드로 올려요";
+
   return (
     <>
       {showProducts && (
@@ -207,6 +245,9 @@ export function LinkStep({
                         {i === 0 && moa.products.length > 1 && <Badge>대표</Badge>}
                       </p>
                       <p className="text-xs text-muted-foreground tabular-nums">{p.price != null ? `${p.price.toLocaleString("ko-KR")}원` : "가격 확인 전"}</p>
+                      {showAuto && unusable.includes(keyOf(p)) && (
+                        <p className="text-xs text-warn">몰에서 상품 정보를 읽지 못해 댓글 · DM에는 쓸 수 없어요</p>
+                      )}
                     </div>
                     <Badge variant={p.onSale ? "ok" : "warn"}>{p.statusLabel}</Badge>
                     <div className="flex shrink-0 items-center">
@@ -260,7 +301,7 @@ export function LinkStep({
         <section className={cn("space-y-3", showProducts && "border-t pt-5")}>
           <div>
             <h3 className="text-sm font-semibold text-ink-2">계정별 설정</h3>
-            <p className="text-xs text-muted-foreground">게시되면 시작해요</p>
+            <p className="text-xs text-muted-foreground">{tableHint}</p>
           </div>
           <div className="overflow-x-auto rounded-lg border">
             <table className="w-full min-w-[640px] text-sm">
@@ -297,13 +338,15 @@ export function LinkStep({
                             onToggle={(on) =>
                               setMoa({ offAccounts: on ? moa.offAccounts.filter((id) => id !== a.id) : [...moa.offAccounts, a.id] })
                             }
+                            onReload={onReloadMoaPages ? () => void reloadPages() : undefined}
+                            reloading={reloading}
                           />
                         </td>
                       )}
                       {showAuto && (
                         <td className="px-3.5 py-3">
                           {!canAutomate(a) ? (
-                            <span className="text-xs text-faint">지원 안 함</span>
+                            <NotApplicable label="댓글 자동화를 지원하지 않는 플랫폼이에요" />
                           ) : (
                             <AutoCell
                               account={a}
@@ -329,7 +372,7 @@ export function LinkStep({
                               onChangeReply={(on) => onChangeReply(a.id, on)}
                             />
                           ) : (
-                            <span className="text-xs text-faint">시리즈 없음</span>
+                            <NotApplicable label="이 계정에는 시리즈가 없어요" />
                           )}
                         </td>
                       )}
@@ -365,7 +408,7 @@ export function LinkStep({
                     { value: "AT", label: "시각 정하기" },
                   ]}
                 />
-                {moa.reveal === "NOW" && <p className="text-xs text-muted-foreground">완료하면 바로 보여요 · 게시에 실패해도 카드는 남아요</p>}
+                {moa.reveal === "NOW" && <p className="text-xs text-muted-foreground">올리기 · 예약을 누르면 바로 보여요 · 게시에 실패해도 카드는 남아요</p>}
                 {moa.reveal === "AT" && (
                   <div className="max-w-xs space-y-1">
                     <input
@@ -404,6 +447,7 @@ export function LinkStep({
             config: editing.config,
             product: editing.product,
             choices: editing.choices,
+            mediaUrl: previewUrl ?? null,
             onConfirm: (config, product) => {
               const productAuto = !product ? !first : !!first && product.shop === first.shop && product.shopProductId === first.productId;
               const v: WizardAutomation = { config, product, productAuto };
@@ -430,6 +474,8 @@ function MoaCell({
   offHere,
   disabled,
   onToggle,
+  onReload,
+  reloading,
 }: {
   account: LinkAccount;
   page: MoaWizardPage | undefined;
@@ -438,6 +484,9 @@ function MoaCell({
   offHere: number;
   disabled?: boolean;
   onToggle: (on: boolean) => void;
+  /** 새 탭에서 페이지를 만든 뒤 목록 다시 읽기 */
+  onReload?: () => void;
+  reloading?: boolean;
 }) {
   if (!page) {
     return (
@@ -446,6 +495,20 @@ function MoaCell({
         <a href="/moa" target="_blank" rel="noreferrer" className="font-medium text-primary hover:underline">
           만들기
         </a>
+        {onReload && (
+          <>
+            {" "}·{" "}
+            <button
+              type="button"
+              onClick={onReload}
+              disabled={disabled || reloading}
+              title="새 탭에서 페이지를 만든 뒤 눌러 주세요"
+              className="font-medium text-primary hover:underline disabled:text-muted-foreground disabled:no-underline"
+            >
+              {reloading ? "확인하는 중…" : "다시 확인"}
+            </button>
+          </>
+        )}
       </span>
     );
   }
@@ -460,6 +523,16 @@ function MoaCell({
       </span>
       {on && hasProducts && offHere > 0 && <span className="text-xs text-primary">꺼 둔 카드 다시 켜기</span>}
     </div>
+  );
+}
+
+// 이 계정에는 해당하지 않는 칸 — 글로 채우면 표가 어수선해 줄표만 둔다(이유는 마우스를 올리거나 읽기 프로그램으로)
+function NotApplicable({ label }: { label: string }) {
+  return (
+    <span className="text-xs text-faint" title={label}>
+      <span aria-hidden>—</span>
+      <span className="sr-only">{label}</span>
+    </span>
   );
 }
 

@@ -78,6 +78,8 @@ export type SettingsTarget =
       product: ProductView | null;
       /** "상품 · 댓글" 단계에서 고른 상품 — 상품 칸에서 이 중에서 고른다(다른 상품 찾기도 된다) */
       choices?: ProductView[];
+      /** 미리 보기에 쓸 이 게시물 썸네일(콘텐츠 생성에서 올린 사진 · 영상 첫 장면) */
+      mediaUrl?: string | null;
       onConfirm: (config: AutomationConfig, product: ProductView | null) => void;
     };
 
@@ -383,7 +385,7 @@ export function SettingsModal({
   const postTitle = automation ? captionTitle(automation.caption) : target.mode === "new" ? captionTitle(target.post.caption) : "";
   const postedAt = automation ? automation.postedAt : target.mode === "new" ? target.post.timestamp : null;
   const sub = waiting ? "발행되면 시작해요" : `${postedAt ? `${monthDay(new Date(postedAt))} 게시 · ` : ""}${postTitle}`;
-  const mediaUrl = target.mode === "new" ? target.post.previewUrl : null;
+  const mediaUrl = target.mode === "new" ? target.post.previewUrl : target.mode === "wizard" ? (target.mediaUrl ?? null) : null;
 
   // ── 칸 내용 ──
   const buttonEditor = (title: string) => (

@@ -29,8 +29,11 @@ import {
   syncButtonLinks,
   type AutomationRow,
 } from "@/lib/post-automations/server";
+import { fetchProduct, type ShopProduct } from "@/lib/products/shop-api";
+import { SHOP_CODES, type ShopCode } from "@/lib/products/shops";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
+import type { Json } from "@/types/database";
 
 // 게시물 댓글 · DM 자동화 서버 액션 (0062). 테이블은 authenticated에 쓰기 정책이 없어 쓰기는 service_role로 하고,
 // 권한(ADMIN/MANAGER)과 조직 범위는 여기서 직접 확인한다.
@@ -289,9 +292,74 @@ export async function findAutomationProductByShop(
     .in("shop_product_id", [...new Set(list.map((i) => i.productId))]);
   if (error) return { ok: false, error: error.message };
   const rows = (data ?? []).filter((p) => list.some((i) => i.shop === p.shop_code && i.productId === p.shop_product_id));
+  // 몰 주소로 찾아 고른 상품이 상품 목록에 없으면(수집 카테고리 밖 · 목록에 한 번도 안 보인 링크 전용 상품) 몰에서 읽어 넣는다.
+  // 그래야 자동화 상품으로 고를 수 있다. 판매 상태는 매일 수집이 몰에서 다시 읽어 맞춘다(목록 노출은 보지 않음, 2026-12-03).
+  const missing = list.filter((i) => !rows.some((p) => p.shop_code === i.shop && p.shop_product_id === i.productId));
+  if (missing.length) rows.push(...(await addMissingProducts(service, missing)));
   // 모아링크 칸에 고른 순서대로
   const order = (p: { shop_code: string; shop_product_id: number }) => list.findIndex((i) => i.shop === p.shop_code && i.productId === p.shop_product_id);
   return { ok: true, products: rows.sort((a, b) => order(a) - order(b)).map(toOption) };
+}
+
+// 상품 목록에 없는 몰 상품을 넣는다 — 수집(worker/collect-products.ts)과 같은 모양. 사람이 끈 카테고리의 상품은
+// 콘텐츠 후보에 나오지 않게 excluded로 넣는다(자동화 상품으로는 쓸 수 있다). 몰에서 못 읽은 상품은 빠진다.
+async function addMissingProducts(service: Service, items: Array<{ shop: string; productId: number }>) {
+  const fetched = (
+    await Promise.all(
+      items
+        .filter((i): i is { shop: ShopCode; productId: number } => (SHOP_CODES as string[]).includes(i.shop))
+        .map((i) => fetchProduct(i.shop, i.productId).catch(() => null)),
+    )
+  ).filter((p): p is ShopProduct => !!p);
+  if (!fetched.length) return [];
+  const { data: cats } = await service
+    .from("shop_categories")
+    .select("shop_code, category_id, parent_id, collect, kind")
+    .in("shop_code", [...new Set(fetched.map((p) => p.shop))]);
+  const catOf = (shop: string, id: number) => (cats ?? []).find((c) => c.shop_code === shop && c.category_id === id);
+  const depth = (shop: string, id: number) => {
+    let n = 0;
+    for (let c = catOf(shop, id); c?.parent_id != null && n < 20; c = catOf(shop, c.parent_id)) n++;
+    return n;
+  };
+  const now = new Date().toISOString();
+  const insertRows = fetched.map((p) => {
+    // 수집과 같이 가장 깊은 카테고리를 쓴다
+    const cat = p.categoryIds
+      .map((id) => catOf(p.shop, id))
+      .filter((c): c is NonNullable<typeof c> => !!c)
+      .sort((a, b) => depth(p.shop, b.category_id) - depth(p.shop, a.category_id))[0];
+    const kind = cat?.kind ?? "OTHER";
+    return {
+      shop_code: p.shop,
+      shop_product_id: p.id,
+      name: p.name,
+      summary_title: p.summaryTitle,
+      category_id: cat?.category_id ?? p.categoryId,
+      category_name: p.categoryName,
+      kind,
+      price: p.price,
+      stock_status: p.stockStatus,
+      product_status: p.productStatus,
+      url: p.url,
+      represent_image_url: p.representImageUrl,
+      detail_image_urls: p.detailImageUrls,
+      source_updated_at: p.sourceUpdatedAt,
+      source_hash: p.sourceHash,
+      raw: p.raw as Json,
+      last_seen_at: now,
+      excluded: cat?.collect === false,
+      analysis_state: kind === "OTHER" ? "skipped" : "pending",
+      analysis_next_at: now,
+    };
+  });
+  // 그 사이 수집이 먼저 넣었으면 그 행을 그대로 둔다
+  await service.from("products").upsert(insertRows, { onConflict: "shop_code,shop_product_id", ignoreDuplicates: true });
+  const { data } = await service
+    .from("products")
+    .select(PRODUCT_COLS)
+    .in("shop_product_id", fetched.map((p) => p.id));
+  return (data ?? []).filter((r) => fetched.some((p) => p.shop === r.shop_code && p.id === r.shop_product_id));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

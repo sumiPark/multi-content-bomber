@@ -25,6 +25,12 @@ export interface WizardDraftState {
   validation: ValidationResult | null;
   /** 인스타 비율 밖 사진을 발행 때 잘라 올리는 데 동의했는지(2026-11-20). 예전 임시 저장엔 없다. */
   igAutoFit?: boolean;
+  /**
+   * 상품 · 댓글 단계에서 고른 상품 · 모아링크 카드 공개 · 댓글 자동화 설정(2026-12-03부터 저장).
+   * 모양은 마법사 쪽(moa-link-box.tsx parseMoaLink · automation-box.tsx parseAutomations)이 확인해 읽는다.
+   */
+  moaLink?: unknown;
+  automations?: unknown;
 }
 
 /** 이어서 하기로 마법사를 열 때 넘기는 값 (upload/page.tsx가 만든다). */
@@ -74,7 +80,7 @@ export function parseDraftState(raw: unknown): WizardDraftState | null {
   const step = typeof raw.step === "number" ? Math.round(raw.step) : 3;
   return {
     // 마법사 5단계: 계정 → 사진 · 영상 → 캡션 → 상품 · 댓글 → 확인 · 올리기(2026-12-03).
-    // 모아링크 · 자동화는 저장하지 않아, 예전 4단계 저장분(확인 · 올리기)은 상품 · 댓글부터 다시 연다
+    // 예전 4단계 저장분(확인 · 올리기)은 모아링크 · 자동화가 없어 상품 · 댓글부터 다시 연다
     step: Math.min(5, Math.max(3, step)),
     accountIds: strArray(raw.accountIds),
     captionMode: raw.captionMode === "manual" ? "manual" : "ai",
@@ -86,5 +92,9 @@ export function parseDraftState(raw: unknown): WizardDraftState | null {
     replyChoice: boolRecord(raw.replyChoice),
     analyzePaths: strArray(raw.analyzePaths),
     validation: parseValidation(raw.validation),
+    // 예전엔 이 값을 읽지 않아 이어서 하면 잘라 올리기 동의가 빠졌다(2026-12-03)
+    ...(typeof raw.igAutoFit === "boolean" ? { igAutoFit: raw.igAutoFit } : {}),
+    moaLink: raw.moaLink,
+    automations: raw.automations,
   };
 }

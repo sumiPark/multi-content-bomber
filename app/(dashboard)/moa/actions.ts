@@ -9,6 +9,7 @@ import { PAGE_RESTORE_FIELDS, recordHistory, type Snapshot } from "@/lib/moa/his
 import { checkLinksOfPage } from "@/lib/moa/link-check";
 import { isShopCode, refreshProductStatuses, type ProductRef } from "@/lib/moa/stock";
 import { DEFAULT_THEME, themeSchema } from "@/lib/moa/theme";
+import { loadMoaWizardPages, type MoaWizardPage } from "@/lib/moa/wizard-pages";
 import { BLOCK_KIND_LABEL, blockDataSchema, groupable, parseVideoLink, parseYoutube, socialItemSchema, STICKER_KINDS, type MoaBlockKind } from "@/lib/moa/types";
 import { parseProductUrl } from "@/lib/products/landing-check";
 import { fetchLandingProduct, ShopApiError } from "@/lib/products/shop-api";
@@ -1153,6 +1154,17 @@ const STOCK_LABEL: Record<string, string> = {
   discontinued: "판매 중지",
   unavailable: "목록 비노출",
 };
+
+/** 콘텐츠 생성 "상품 · 댓글" 단계 — 새 탭에서 모아링크 페이지를 만든 뒤 "다시 확인"으로 목록만 다시 읽는다(마법사 상태는 그대로). */
+export async function reloadMoaWizardPages(): Promise<ActionResult<{ pages: Record<string, MoaWizardPage> }>> {
+  const auth = await authorize();
+  if ("error" in auth) return { ok: false, error: auth.error };
+  try {
+    return { ok: true, pages: await loadMoaWizardPages(await createClient()) };
+  } catch (err) {
+    return fail(err);
+  }
+}
 
 export async function searchMoaProducts(input: { query: string }): Promise<ActionResult<{ hits: ProductHit[] }>> {
   const auth = await authorize();

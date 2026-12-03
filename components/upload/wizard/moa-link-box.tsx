@@ -2,24 +2,20 @@
 
 import { useState, useTransition } from "react";
 import { Search } from "lucide-react";
+import { z } from "zod";
 import { searchMoaProducts, type ProductHit } from "@/app/(dashboard)/moa/actions";
 import { Modal } from "@/components/moa/modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { ShopCode } from "@/lib/products/shops";
+import type { MoaWizardPage } from "@/lib/moa/wizard-pages";
+import { SHOP_CODES, type ShopCode } from "@/lib/products/shops";
 import { cn } from "@/lib/utils";
 
 // 콘텐츠 생성 모아링크 연동(0065)의 상태 · 계산 · 상품 고르기 창.
 // 화면은 "상품 · 댓글" 단계(link-step.tsx, 2026-12-03)가 그린다. 고른 상품을 1단계에서 고른 계정의 모아링크
 // "최근 소개한 상품"에 올린다. 공개는 게시되면(기본) · 지금 바로 · 정한 시각. 상품을 고르지 않으면 콘텐츠만 올라간다.
 
-export interface MoaWizardPage {
-  pageId: string;
-  slug: string;
-  status: "DRAFT" | "PUBLISHED" | "PAUSED";
-  /** 이 페이지에서 관리자가 꺼 둔 상품 카드 ("shop:id") */
-  offProducts: string[];
-}
+export type { MoaWizardPage };
 
 export interface MoaLinkProduct {
   shop: ShopCode;
@@ -42,6 +38,32 @@ export interface MoaLinkState {
 }
 
 export const EMPTY_MOA_LINK: MoaLinkState = { products: [], offAccounts: [], reveal: "POSTED", revealAt: "" };
+
+const moaLinkSchema = z.object({
+  products: z
+    .array(
+      z.object({
+        shop: z.enum(SHOP_CODES as [ShopCode, ...ShopCode[]]),
+        productId: z.number().int(),
+        name: z.string(),
+        image: z.string().nullable(),
+        price: z.number().nullable(),
+        statusLabel: z.string(),
+        onSale: z.boolean(),
+        intro: z.string().max(300),
+      }),
+    )
+    .max(10),
+  offAccounts: z.array(z.string()),
+  reveal: z.enum(["POSTED", "NOW", "AT"]),
+  revealAt: z.string(),
+});
+
+/** 임시 저장(draft_state.moaLink)에서 되살린다 — 모양이 맞지 않으면(예전 저장분) 빈 값 */
+export function parseMoaLink(raw: unknown): MoaLinkState {
+  const r = moaLinkSchema.safeParse(raw);
+  return r.success ? (r.data as MoaLinkState) : EMPTY_MOA_LINK;
+}
 
 export interface MoaAccount {
   id: string;

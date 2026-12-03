@@ -4,7 +4,9 @@ import "./load-env";
 import {
   fetchCategories,
   fetchProduct,
+  fetchProductStatus,
   listCategoryProductIds,
+  ShopApiError,
   type ShopCategory,
   type ShopProduct,
 } from "@/lib/products/shop-api";
@@ -29,7 +31,8 @@ import { startRunLog } from "./run-log";
 //   2. 수집하는 카테고리의 상품 id 목록 → 상세를 하나씩 받아 products에 upsert
 //      이름 · 요약 · 상세 이미지가 바뀐 상품만 analysis_state=pending(분석 전, 가격 · 재고만 바뀌면 그대로).
 //      분석은 수집 때 하지 않고 실제로 쓰려고 고를 때 한다(0057, 2026-11-13).
-//   3. 목록을 끝까지 다 읽었을 때만, 이번에 안 보인 상품을 unavailable로 내린다
+//   3. 목록을 끝까지 다 읽었을 때만, 이번에 안 보인 상품을 몰에서 다시 읽어 판매 상태를 맞춘다
+//      (목록 노출은 보지 않는다 — 꺼진 카테고리 · 몰에 없는 상품만 unavailable, 2026-12-03)
 //
 // 옵션: --dry-run (DB에 안 씀, 몰 API만 읽고 요약 출력) · --shop cuma|cm|ru · --limit N (몰당 상세 N개)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -157,6 +160,9 @@ interface ShopSummary {
   skippedByCategory: number;
   errors: string[];
   markedUnavailable: number;
+  /** 목록에 안 보여 몰에서 다시 읽은 상품 수 · 그중 판매 상태가 unavailable 밖으로 바뀐 수 */
+  recheckedUnseen: number;
+  restoredUnseen: number;
   byKind: Record<string, number>;
   byStock: Record<string, number>;
 }
@@ -173,6 +179,8 @@ async function collectShop(service: Service | null, shop: ShopCode, args: Args):
     skippedByCategory: 0,
     errors: [],
     markedUnavailable: 0,
+    recheckedUnseen: 0,
+    restoredUnseen: 0,
     byKind: {},
     byStock: {},
   };
@@ -293,16 +301,46 @@ async function collectShop(service: Service | null, shop: ShopCode, args: Args):
   summary.saved = rows.length;
 
   // 4. 이번에 안 보인 상품 — 목록을 끝까지 읽었고 일부만(--limit) 돈 게 아닐 때만.
+  //    목록 노출 여부는 우리 기능과 상관없다(사용자 결정, 2026-12-03). 목록에서 빠져도 링크로 살 수 있으면 판매 중이라
+  //    바로 내리지 않고 몰에서 하나씩 다시 읽는다. 사람이 끈 카테고리 상품과 몰에 없는 상품만 unavailable.
+  //    (예전엔 안 보이면 모두 unavailable — 링크 전용 상품의 댓글 · DM 자동화가 품절로 멈췄다)
   if (listComplete && !args.limit) {
-    const { data, error } = await service
-      .from("products")
-      .update({ stock_status: "unavailable" })
-      .eq("shop_code", shop)
-      .lt("last_seen_at", runStartedAt)
-      .neq("stock_status", "unavailable")
-      .select("id");
-    if (error) summary.errors.push(`사라진 상품 처리 실패: ${error.message}`);
-    summary.markedUnavailable = data?.length ?? 0;
+    const unseen: { id: string; shop_product_id: number; category_id: number | null; stock_status: string; price: number | null }[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await service
+        .from("products")
+        .select("id, shop_product_id, category_id, stock_status, price")
+        .eq("shop_code", shop)
+        .lt("last_seen_at", runStartedAt)
+        .range(from, from + 999);
+      if (error) {
+        summary.errors.push(`안 보인 상품 조회 실패: ${error.message}`);
+        break;
+      }
+      unseen.push(...(data ?? []));
+      if (!data || data.length < 1000) break;
+    }
+    summary.recheckedUnseen = unseen.length;
+    await mapLimit(unseen, DETAIL_CONCURRENCY, async (p) => {
+      let next: { stock_status: string; price?: number } | null = null;
+      if (p.category_id != null && categories.get(p.category_id)?.collect === false) {
+        next = { stock_status: "unavailable" };
+      } else {
+        try {
+          const fresh = await fetchProductStatus(shop, p.shop_product_id);
+          next = { stock_status: fresh.stockStatus, ...(fresh.price != null ? { price: fresh.price } : {}) };
+        } catch (err) {
+          // 몰에 없는 상품(400 · 404)만 내린다. 잠깐의 오류는 다음 수집에서 다시 본다.
+          if (err instanceof ShopApiError && (err.status === 400 || err.status === 404)) next = { stock_status: "unavailable" };
+          else summary.errors.push(`상품 ${p.shop_product_id} 다시 읽기: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      if (!next || (next.stock_status === p.stock_status && (next.price === undefined || next.price === p.price))) return;
+      const { error } = await service.from("products").update(next).eq("id", p.id);
+      if (error) summary.errors.push(`상품 ${p.shop_product_id} 판매 상태 저장: ${error.message}`);
+      else if (next.stock_status === "unavailable" && p.stock_status !== "unavailable") summary.markedUnavailable++;
+      else if (next.stock_status !== p.stock_status) summary.restoredUnseen++;
+    });
   }
   return summary;
 }
@@ -324,12 +362,15 @@ async function main() {
         saved: s.saved,
         queued: s.queued,
         markedUnavailable: s.markedUnavailable,
+        recheckedUnseen: s.recheckedUnseen,
+        restoredUnseen: s.restoredUnseen,
         errors: s.errors.slice(0, 10),
         errorCount: s.errors.length,
       });
       console.log(
         `[collect-products] ${shop}: 카테고리 ${s.categories} | 수집 카테고리 ${s.collectRoots.join(", ") || "없음"}\n` +
-          `  목록 ${s.listed}개 → 저장 ${s.saved}개 (분석 전으로 ${s.queued}, 꺼진 하위 카테고리 ${s.skippedByCategory}, 사라짐 처리 ${s.markedUnavailable})\n` +
+          `  목록 ${s.listed}개 → 저장 ${s.saved}개 (분석 전으로 ${s.queued}, 꺼진 하위 카테고리 ${s.skippedByCategory})\n` +
+          `  목록에 안 보인 상품 ${s.recheckedUnseen}개 다시 읽음 → 판매 안 함으로 ${s.markedUnavailable} · 다시 판매 상태로 ${s.restoredUnseen}\n` +
           `  종류 ${JSON.stringify(s.byKind)} | 판매 상태 ${JSON.stringify(s.byStock)}` +
           (s.errors.length ? `\n  오류 ${s.errors.length}건: ${s.errors.slice(0, 5).join(" / ")}` : ""),
       );

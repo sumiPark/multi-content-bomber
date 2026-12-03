@@ -1,10 +1,10 @@
 import { redirect } from "next/navigation";
 import type { TemplateView } from "@/components/post-automations/types";
-import type { MoaWizardPage } from "@/components/upload/wizard/moa-link-box";
 import { UploadWizard } from "@/components/upload/wizard/upload-wizard";
 import { captionsSchema } from "@/lib/ai/caption-generator";
 import { configSchema } from "@/lib/post-automations/config";
 import { getCurrentProfile, getServerSupabase, getSessionUser } from "@/lib/auth";
+import { loadMoaWizardPages } from "@/lib/moa/wizard-pages";
 import { parseDraftState, type WizardDraft } from "@/lib/upload/draft";
 import { itemThumbs } from "@/lib/upload/media-kind";
 
@@ -82,33 +82,6 @@ async function loadDraft(
 
 type Supabase = Awaited<ReturnType<typeof getServerSupabase>>;
 
-// 모아링크 콘텐츠 연동(0065) — 관리자 · 매니저만. 계정마다 페이지와, 그 페이지에서 꺼 둔 상품 카드.
-async function loadMoaPages(supabase: Supabase): Promise<Record<string, MoaWizardPage>> {
-  const { data: pages } = await supabase.from("moa_pages").select("id, social_account_id, slug, status");
-  const pageIds = (pages ?? []).map((p) => p.id);
-  const { data: offBlocks } = pageIds.length
-    ? await supabase
-        .from("moa_blocks")
-        .select("page_id, shop_code, shop_product_id")
-        .in("page_id", pageIds)
-        .eq("kind", "PRODUCT")
-        .eq("in_auto_section", true)
-        .eq("enabled", false)
-        .is("deleted_at", null)
-    : { data: [] };
-  const moaPages: Record<string, MoaWizardPage> = {};
-  for (const p of pages ?? []) {
-    if (!p.social_account_id) continue;
-    moaPages[p.social_account_id] = {
-      pageId: p.id,
-      slug: p.slug,
-      status: p.status,
-      offProducts: (offBlocks ?? []).filter((b) => b.page_id === p.id).map((b) => `${b.shop_code}:${b.shop_product_id}`),
-    };
-  }
-  return moaPages;
-}
-
 // 댓글 · DM 자동화(0062) — 관리자 · 매니저만. 설정 창의 템플릿 목록.
 async function loadAutomationTemplates(supabase: Supabase): Promise<TemplateView[]> {
   const { data: tpl } = await supabase
@@ -167,7 +140,8 @@ export default async function UploadPage({
   const canManage = profile.role === "ADMIN" || profile.role === "MANAGER";
   const extras = Promise.all([
     draftId ? loadDraft(supabase, draftId) : null,
-    canManage ? loadMoaPages(supabase) : null,
+    // 모아링크 콘텐츠 연동(0065) — 관리자 · 매니저만. 계정마다 페이지와, 그 페이지에서 꺼 둔 상품 카드.
+    canManage ? loadMoaWizardPages(supabase) : null,
     canManage ? loadAutomationTemplates(supabase) : null,
   ]).then(([initialDraft, moaPages, automationTemplates]) => ({ initialDraft, moaPages, automationTemplates }));
 
