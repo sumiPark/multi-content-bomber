@@ -31,13 +31,18 @@ import { startRunLog } from "./run-log";
 //   2. 수집하는 카테고리의 상품 id 목록 → 상세를 하나씩 받아 products에 upsert
 //      이름 · 요약 · 상세 이미지가 바뀐 상품만 analysis_state=pending(분석 전, 가격 · 재고만 바뀌면 그대로).
 //      분석은 수집 때 하지 않고 실제로 쓰려고 고를 때 한다(0057, 2026-11-13).
+//   2-1. 목록에 없는 최근 번호를 몰에서 직접 확인 — 처음부터 목록 비노출로 등록된 링크 전용 상품을 받는다
 //   3. 목록을 끝까지 다 읽었을 때만, 이번에 안 보인 상품을 몰에서 다시 읽어 판매 상태를 맞춘다
 //      (목록 노출은 보지 않는다 — 꺼진 카테고리 · 몰에 없는 상품만 unavailable, 2026-12-03)
 //
 // 옵션: --dry-run (DB에 안 씀, 몰 API만 읽고 요약 출력) · --shop cuma|cm|ru · --limit N (몰당 상세 N개)
+//       · --probe-back N (목록에 없는 링크 전용 상품을 찾을 최근 번호 범위, 기본 1000)
 // ─────────────────────────────────────────────────────────────────────────────
 
 const DETAIL_CONCURRENCY = 4;
+// 목록에 안 나온 링크 전용 상품을 찾으려고 몰에서 직접 확인하는 최근 번호 범위(가장 큰 번호에서 뒤로 · 앞으로)
+const DEFAULT_PROBE_BACK = 1000;
+const PROBE_AHEAD = 50;
 const UPSERT_BATCH = 100;
 
 type Service = ReturnType<typeof createServiceClient>;
@@ -46,6 +51,8 @@ interface Args {
   dryRun: boolean;
   shops: ShopCode[];
   limit: number | null;
+  /** 가장 큰 상품 번호에서 몇 번 앞까지 빈 번호를 확인할지 — 처음 한 번 넓게 훑을 때 --probe-back N */
+  probeBack: number;
 }
 
 function parseArgs(argv: string[]): Args {
@@ -58,10 +65,12 @@ function parseArgs(argv: string[]): Args {
     throw new Error(`--shop은 ${SHOP_CODES.join("|")} 중 하나`);
   }
   const limit = get("--limit");
+  const probeBack = get("--probe-back");
   return {
     dryRun: argv.includes("--dry-run"),
     shops: shop ? [shop as ShopCode] : SHOP_CODES,
     limit: limit ? Number(limit) : null,
+    probeBack: probeBack ? Number(probeBack) : DEFAULT_PROBE_BACK,
   };
 }
 
@@ -163,6 +172,9 @@ interface ShopSummary {
   /** 목록에 안 보여 몰에서 다시 읽은 상품 수 · 그중 판매 상태가 unavailable 밖으로 바뀐 수 */
   recheckedUnseen: number;
   restoredUnseen: number;
+  /** 목록에 없는 번호를 몰에서 직접 확인한 수 · 그중 찾은 링크 전용 상품 수 */
+  probed: number;
+  foundUnlisted: number;
   byKind: Record<string, number>;
   byStock: Record<string, number>;
 }
@@ -181,6 +193,8 @@ async function collectShop(service: Service | null, shop: ShopCode, args: Args):
     markedUnavailable: 0,
     recheckedUnseen: 0,
     restoredUnseen: 0,
+    probed: 0,
+    foundUnlisted: 0,
     byKind: {},
     byStock: {},
   };
@@ -206,7 +220,6 @@ async function collectShop(service: Service | null, shop: ShopCode, args: Args):
     }
   }
   summary.listed = ids.size;
-  const targetIds = args.limit ? [...ids].slice(0, args.limit) : [...ids];
 
   const existing = new Map<number, { source_hash: string; excluded: boolean; kind: string | null }>();
   if (service) {
@@ -223,8 +236,38 @@ async function collectShop(service: Service | null, shop: ShopCode, args: Args):
     }
   }
 
+  // 2-1. 목록에 한 번도 안 나온 링크 전용 상품 — 처음부터 목록 비노출로 등록된 상품(인플루언서 광고 상품 등)은
+  //      카테고리 목록에 안 나와 수집된 적이 없었다(2026-12-03, 오늘과일 34957 "[오성민] … 백생합"이 검색에 안 나옴).
+  //      몰 상품 번호는 몰마다 차례로 늘어나니, 최근 번호 범위에서 목록에도 DB에도 없는 번호를 몰에서 직접 조회한다.
+  //      몰에 없는 번호(400 · 404)는 조용히 넘기고, 판매 안 함(삭제 · 판매 기간 끝 등)인 상품은 넣지 않는다.
+  const probeIds: number[] = [];
+  if (!args.limit) {
+    const known = new Set<number>([...ids, ...existing.keys()]);
+    const maxKnown = Math.max(0, ...known);
+    if (maxKnown > 0) {
+      for (let id = Math.max(1, maxKnown - args.probeBack); id <= maxKnown + PROBE_AHEAD; id++) {
+        if (!known.has(id)) probeIds.push(id);
+      }
+    }
+  }
+  const probed = await mapLimit(probeIds, DETAIL_CONCURRENCY, async (id) => {
+    try {
+      const p = await fetchProduct(shop, id);
+      // 목록에 안 보이는 상품에는 몰의 결제 · 개발 시험용 상품("복사본-결제 테스트")과 고객센터 결제용 상품
+      // ("CS전용 결제", "(CS전용) 구매링크")도 섞여 있어 받지 않는다(2026-12-03 첫 확인에서 발견)
+      return p.stockStatus === "unavailable" || /테스트|CS\s*전용/i.test(p.name) ? null : p;
+    } catch (err) {
+      if (err instanceof ShopApiError && (err.status === 400 || err.status === 404)) return null;
+      summary.errors.push(`번호 확인 ${id}: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+  });
+  summary.probed = probeIds.length;
+  summary.foundUnlisted = probed.filter(Boolean).length;
+
   // 3. 상세
-  const products = await mapLimit(targetIds, DETAIL_CONCURRENCY, async (id) => {
+  const targetIds = args.limit ? [...ids].slice(0, args.limit) : [...ids];
+  const listedProducts = await mapLimit(targetIds, DETAIL_CONCURRENCY, async (id) => {
     try {
       return await fetchProduct(shop, id);
     } catch (err) {
@@ -232,6 +275,7 @@ async function collectShop(service: Service | null, shop: ShopCode, args: Args):
       return null;
     }
   });
+  const products = [...listedProducts, ...probed];
 
   const rows = [];
   for (const p of products) {
@@ -366,11 +410,14 @@ async function main() {
         markedUnavailable: s.markedUnavailable,
         recheckedUnseen: s.recheckedUnseen,
         restoredUnseen: s.restoredUnseen,
+        probed: s.probed,
+        foundUnlisted: s.foundUnlisted,
         errors: s.errors.slice(0, 10),
         errorCount: s.errors.length,
       });
       console.log(
         `[collect-products] ${shop}: 카테고리 ${s.categories} | 수집 카테고리 ${s.collectRoots.join(", ") || "없음"}\n` +
+          `  목록에 없는 번호 ${s.probed}개 확인 → 링크 전용 상품 ${s.foundUnlisted}개 찾음\n` +
           `  목록 ${s.listed}개 → 저장 ${s.saved}개 (분석 전으로 ${s.queued}, 꺼진 하위 카테고리 ${s.skippedByCategory})\n` +
           `  목록에 안 보인 상품 ${s.recheckedUnseen}개 다시 읽음 → 판매 안 함으로 ${s.markedUnavailable} · 다시 판매 상태로 ${s.restoredUnseen}\n` +
           `  종류 ${JSON.stringify(s.byKind)} | 판매 상태 ${JSON.stringify(s.byStock)}` +
