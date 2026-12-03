@@ -122,6 +122,20 @@ export function isShopAsset(url: string, shop: ShopCode, productId?: number): bo
   return productId == null || rest.startsWith(`${shop}/products/${productId}/`);
 }
 
+// 예전 오늘과일 상품의 대표 이미지는 몰 코드 없이 다른 CDN에 있다 (2026-12-03 확인, 22242 미니글로우 파인애플):
+//   https://d2jwv92sbda1pe.cloudfront.net/products/{id}/represent/...
+// 대표 이미지에만 쓴다 — 상세 이미지 판정(isShopAsset)에 넣으면 상세 이미지 목록이 바뀌어 상품 분석이 다시 돌 수 있다.
+const LEGACY_REPRESENT_PREFIXES: Partial<Record<ShopCode, string>> = {
+  cuma: "https://d2jwv92sbda1pe.cloudfront.net/products/",
+};
+
+/** 몰 API가 준 대표 이미지가 이 몰 자산인지 (모아링크 카드 · 상품 목록 썸네일) */
+export function isShopRepresentImage(url: string, shop: ShopCode): boolean {
+  const legacy = LEGACY_REPRESENT_PREFIXES[shop];
+  if (legacy && url.startsWith(legacy)) return /^\d+\/represent\//.test(url.slice(legacy.length));
+  return isShopAsset(url, shop);
+}
+
 export function productUrl(shop: ShopCode, productId: number): string {
   return `${SHOPS[shop].siteBase}/product/${productId}`;
 }

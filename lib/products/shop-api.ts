@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   SHOPS,
   isShopAsset,
+  isShopRepresentImage,
   productUrl,
   type ShopCode,
 } from "./shops";
@@ -256,7 +257,7 @@ export async function fetchProduct(shop: ShopCode, id: number): Promise<ShopProd
     productStatus: d.productStatus ?? null,
     stockStatus: stockStatusOf(d, Date.now()),
     url: productUrl(shop, id),
-    representImageUrl: represent && isShopAsset(represent, shop) ? represent : null,
+    representImageUrl: represent && isShopRepresentImage(represent, shop) ? represent : null,
     detailImageUrls: images,
     sourceUpdatedAt: d.updateDate ?? null,
     sourceHash,
@@ -348,7 +349,7 @@ export async function fetchLandingProduct(shop: ShopCode, id: number): Promise<L
     productStatus: d.productStatus ?? null,
     hiddenInList: d.isVisibleInList === false,
     appOnly: d.isAppOnly === true,
-    representImageUrl: represent && isShopAsset(represent, shop) ? represent : null,
+    representImageUrl: represent && isShopRepresentImage(represent, shop) ? represent : null,
   };
 }
 
