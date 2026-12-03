@@ -475,7 +475,7 @@ function TemplateList({
   onDelete: (t: TemplateView) => void;
 }) {
   const base: Array<[string, string]> = [
-    ["상품 링크 보내기", "키워드 댓글 → 상품 링크 DM → 답글"],
+    ["상품 링크 보내기", "댓글 → 상품 링크 DM → 답글"],
     ["안내 댓글만", "올린 직후 첫 댓글만 달기"],
   ];
   return (

@@ -1,7 +1,8 @@
 "use client";
 
 import { Badge } from "@/components/ui/badge";
-import { DAY_MS, DoesChips, MonthDay, StatusBadge, Switch, Thumb, TriggerCell, captionTitle } from "./shared";
+import { periodEnd } from "@/lib/post-automations/config";
+import { DoesChips, MonthDay, StatusBadge, Switch, Thumb, TriggerCell, captionTitle } from "./shared";
 import type { AutomationView, ProductView } from "./types";
 
 // 진행 중 · 끝남 표. 줄을 누르면 오른쪽 서랍이 열린다.
@@ -97,10 +98,12 @@ export function AutomationTable({
                     <span className={a.status === "ENDED" ? "text-muted-foreground" : undefined}>
                       <MonthDay iso={a.endsAt} />
                     </span>
+                  ) : c.period.days === null && a.status !== "ENDED" ? (
+                    <span className="text-xs text-muted-foreground">제한 없음</span>
                   ) : a.status === "WAITING" ? (
                     <span className="text-xs text-muted-foreground">발행 후 {c.period.days}일</span>
-                  ) : a.startsAt ? (
-                    <MonthDay iso={new Date(new Date(a.startsAt).getTime() + c.period.days * DAY_MS)} />
+                  ) : a.startsAt && periodEnd(c, new Date(a.startsAt)) ? (
+                    <MonthDay iso={periodEnd(c, new Date(a.startsAt))!} />
                   ) : (
                     <span className="text-muted-foreground">-</span>
                   )}

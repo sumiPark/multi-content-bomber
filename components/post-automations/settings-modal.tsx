@@ -33,19 +33,22 @@ import {
   BUTTON_TEXT_MAX_CHARS,
   DM_TEXT_MAX_BYTES,
   FIRST_ALL,
-  FIRST_KEYWORD,
+  FIRST_TIKTOK_ALL,
+  FIRST_YOUTUBE_ALL,
   MAX_BUTTONS,
   MAX_KEYWORDS,
   MAX_REPLIES,
   PERIOD_PRESETS,
   QUICK_LABEL_MAX,
   applyPreset,
+  firstTextForMode,
   charCount,
   defaultConfig,
   effectiveReplyWhen,
   isTriggerRelevant,
   moaNumberLine,
   normalizeForPlatform,
+  periodEnd,
   renderText,
   utf8Bytes,
   validateConfig,
@@ -60,7 +63,7 @@ import {
 import { cn } from "@/lib/utils";
 import { FieldError, FieldLabel, Hint, ProductField, Section, TagInput, TextField, selectClass } from "./settings-fields";
 import { SettingsPreview } from "./settings-preview";
-import { DAY_MS, DialogHeader, DialogShell, captionTitle, monthDay, triggerText } from "./shared";
+import { DialogHeader, DialogShell, captionTitle, monthDay, triggerText } from "./shared";
 import type { AutomationView, ProductView, TemplateView } from "./types";
 
 // 설정 창 — 왼쪽 폼 · 오른쪽 미리보기 · 아래 한 줄 요약. 시안 9 renderModal 구조.
@@ -79,7 +82,7 @@ export type SettingsTarget =
 type SectionKey = "first" | "trig" | "dm" | "reply" | "period";
 
 const PRESETS: Array<{ key: Preset; Icon: typeof Send; title: string; desc: string }> = [
-  { key: "link", Icon: Send, title: "상품 링크 보내기", desc: "키워드 댓글 → DM → 답글" },
+  { key: "link", Icon: Send, title: "상품 링크 보내기", desc: "댓글 → DM → 답글" },
   { key: "comment", Icon: MessageSquare, title: "안내 댓글만", desc: "올린 직후 첫 댓글 하나" },
   { key: "custom", Icon: SlidersHorizontal, title: "직접 설정", desc: "하나씩 켜고 정하기" },
 ];
@@ -134,7 +137,10 @@ export function SettingsModal({
     ),
   );
   const [product, setProduct] = useState<ProductView | null>(target.product);
-  const [open, setOpen] = useState<Set<SectionKey>>(() => new Set(cfg.preset === "custom" ? ["first"] : []));
+  // DM이 켜져 있으면 DM 칸은 펼친 채로 연다 — 접혀 있으면 보내는 형태 · 문구가 안 보인다(2026-12-03 지적)
+  const [open, setOpen] = useState<Set<SectionKey>>(
+    () => new Set<SectionKey>([...(cfg.preset === "custom" ? (["first"] as const) : []), ...(cfg.dm.on && !yt ? (["dm"] as const) : [])]),
+  );
   const [errors, setErrors] = useState<ConfigErrors>({});
   // 모달이 떠 있는 동안 토스트는 모달 뒤에 가려져서, 창 안 알림은 아래 줄에 보여 준다
   const [formError, setFormError] = useState<string | null>(null);
@@ -151,8 +157,15 @@ export function SettingsModal({
   const formRef = useRef<HTMLDivElement>(null);
 
   const c = cfg;
-  const end = start ? new Date(start.getTime() + c.period.days * DAY_MS) : null;
-  const periodText = start && end ? `${monthDay(start)} ~ ${monthDay(end)}` : `발행되면 ${c.period.days}일 동안`;
+  const unlimited = c.period.days === null;
+  const end = start ? periodEnd(c, start) : null;
+  const periodText = unlimited
+    ? start
+      ? `${monthDay(start)}부터 · 기간 제한 없음`
+      : "발행되면 시작 · 기간 제한 없음"
+    : start && end
+      ? `${monthDay(start)} ~ ${monthDay(end)}`
+      : `발행되면 ${c.period.days}일 동안`;
 
   function update(fn: (d: AutomationConfig) => void, clear: ConfigErrorKey[] = []) {
     setCfg((prev) => {
@@ -237,7 +250,7 @@ export function SettingsModal({
       if (!c.reply.on) return "꺼짐";
       return `${effectiveReplyWhen(c) === "dm" ? "DM 받은 사람에게" : "반응한 댓글 모두에"} · 문구 ${c.reply.texts.filter((t) => t.trim()).length}개 돌려 쓰기`;
     }
-    return `${periodText}${start ? ` (${c.period.days}일)` : ""}${c.period.backfill ? " · 이미 달린 댓글 포함" : ""}`;
+    return `${periodText}${start && !unlimited ? ` (${c.period.days}일)` : ""}${c.period.backfill ? " · 이미 달린 댓글 포함" : ""}`;
   }
 
   // 아래 한 줄 요약
@@ -356,7 +369,7 @@ export function SettingsModal({
   }
 
   const anyOn = c.first.on || c.dm.on || c.reply.on;
-  const presetDays = (PERIOD_PRESETS as readonly number[]).includes(c.period.days);
+  const presetDays = c.period.days !== null && (PERIOD_PRESETS as readonly number[]).includes(c.period.days);
   const filledReplies = c.reply.texts.filter((t) => t.trim()).length;
   const sentenceText = sentence();
   const postTitle = automation ? captionTitle(automation.caption) : target.mode === "new" ? captionTitle(target.post.caption) : "";
@@ -471,8 +484,8 @@ export function SettingsModal({
                   key={p.key}
                   on={c.preset === p.key}
                   Icon={p.Icon}
-                  title={yt && p.key === "link" ? "키워드 답글" : p.title}
-                  desc={yt && p.key === "link" ? "첫 댓글 · 키워드 댓글에 답글" : p.desc}
+                  title={yt && p.key === "link" ? "댓글에 답글" : p.title}
+                  desc={yt && p.key === "link" ? "첫 댓글 · 댓글에 답글" : p.desc}
                   onClick={() => {
                     setCfg((prev) => applyPreset(prev, p.key, platform));
                     setErrors({});
@@ -535,7 +548,7 @@ export function SettingsModal({
               <div className="flex items-center gap-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2">
                 <TriangleAlert className="size-4 shrink-0 text-warn" />
                 <span className="min-w-0 flex-1 text-xs text-ink-2">모든 댓글에 반응할 땐 {"{키워드}"}가 빈칸이 돼요.</span>
-                <Button variant="outline" size="sm" onClick={() => update((d) => void (d.first.text = FIRST_ALL))}>
+                <Button variant="outline" size="sm" onClick={() => update((d) => void (d.first.text = platform === "YOUTUBE" ? FIRST_YOUTUBE_ALL : platform === "TIKTOK" ? FIRST_TIKTOK_ALL : FIRST_ALL))}>
                   문구 바꾸기
                 </Button>
               </div>
@@ -555,8 +568,7 @@ export function SettingsModal({
                   onChange={(m) =>
                     update((d) => {
                       d.trig.mode = m;
-                      if (m === "all" && d.first.text === FIRST_KEYWORD) d.first.text = FIRST_ALL;
-                      if (m === "keyword" && d.first.text === FIRST_ALL) d.first.text = FIRST_KEYWORD;
+                      d.first.text = firstTextForMode(d.first.text, m);
                     }, ["trig"])
                   }
                   options={[
@@ -777,23 +789,28 @@ export function SettingsModal({
               <div className="flex flex-wrap items-center gap-2">
                 <Segmented
                   ariaLabel="기간"
-                  value={presetDays ? String(c.period.days) : "custom"}
+                  value={unlimited ? "none" : presetDays ? String(c.period.days) : "custom"}
                   onChange={(v) =>
                     update((d) => {
-                      if (v === "custom") {
-                        if ((PERIOD_PRESETS as readonly number[]).includes(d.period.days)) d.period.days = 21;
+                      if (v === "none") d.period.days = null;
+                      else if (v === "custom") {
+                        if (d.period.days === null || (PERIOD_PRESETS as readonly number[]).includes(d.period.days)) d.period.days = 21;
                       } else d.period.days = Number(v);
                     }, ["period"])
                   }
-                  options={[...PERIOD_PRESETS.map((d) => ({ value: String(d), label: `${d}일` })), { value: "custom", label: "직접" }]}
+                  options={[
+                    { value: "none", label: "제한 없음" },
+                    ...PERIOD_PRESETS.map((d) => ({ value: String(d), label: `${d}일` })),
+                    { value: "custom", label: "직접" },
+                  ]}
                 />
-                {!presetDays && (
+                {!unlimited && !presetDays && (
                   <>
                     <Input
                       type="number"
                       min={1}
                       max={90}
-                      value={c.period.days}
+                      value={c.period.days ?? 21}
                       onChange={(e) => update((d) => void (d.period.days = Math.max(1, Math.min(90, Number(e.target.value) || 1))), ["period"])}
                       className="w-[90px] tabular-nums"
                       aria-label="기간(일)"
@@ -803,9 +820,11 @@ export function SettingsModal({
                 )}
               </div>
               <Hint>
-                {start && end
-                  ? `${monthDay(start)}부터 ${monthDay(end)}까지 켜 두고, 끝나면 저절로 멈춰요. 기록은 남아요.`
-                  : `발행되면 그날부터 ${c.period.days}일 동안 켜 두고, 끝나면 저절로 멈춰요. 기록은 남아요.`}
+                {unlimited
+                  ? `${start ? `${monthDay(start)}부터` : "발행되면 그날부터"} 끄거나 지울 때까지 계속 켜 둬요. 기록은 남아요.`
+                  : start && end
+                    ? `${monthDay(start)}부터 ${monthDay(end)}까지 켜 두고, 끝나면 저절로 멈춰요. 기록은 남아요.`
+                    : `발행되면 그날부터 ${c.period.days}일 동안 켜 두고, 끝나면 저절로 멈춰요. 기록은 남아요.`}
               </Hint>
             </div>
             {!waiting && (

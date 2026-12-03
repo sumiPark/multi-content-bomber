@@ -57,7 +57,8 @@ export const configSchema = z.object({
     when: z.enum(["dm", "all"]),
     texts: z.array(z.string().max(300)).max(MAX_REPLIES),
   }),
-  period: z.object({ days: z.number().int().min(1).max(90), backfill: z.boolean() }),
+  // days = null이면 기간 제한 없음 — 끄거나 지울 때까지 계속(사용자 요청, 2026-12-03 · 새 설정 기본값)
+  period: z.object({ days: z.number().int().min(1).max(90).nullable(), backfill: z.boolean() }),
   // 모아링크 상품 번호 줄(0069)을 붙일지 — 게시물마다 끌 수 있다(사용자 요청, 2026-12-01).
   // 이 칸이 생기기 전에 저장한 설정 · 템플릿은 붙이기(true)로 읽는다.
   moaNo: z.boolean().default(true),
@@ -73,6 +74,23 @@ export const FIRST_KEYWORD = "{상품명} 구매 링크가 필요하면 댓글�
 export const FIRST_ALL = "댓글 남겨 주시면 {상품명} 구매 링크를 DM으로 보내 드려요.";
 export const FIRST_YOUTUBE = "{상품명} 구매 링크는 채널 프로필에 있어요. 궁금하면 댓글로 {키워드} 남겨 주세요.";
 export const FIRST_TIKTOK = "{상품명} 구매 링크는 프로필에 있어요. 궁금하면 댓글로 {키워드} 남겨 주세요.";
+// 모든 댓글에 반응할 때 — {키워드}가 빈칸이 되니 키워드 없는 문구로
+export const FIRST_YOUTUBE_ALL = "{상품명} 구매 링크는 채널 프로필에 있어요. 궁금한 점은 댓글로 남겨 주세요.";
+export const FIRST_TIKTOK_ALL = "{상품명} 구매 링크는 프로필에 있어요. 궁금한 점은 댓글로 남겨 주세요.";
+
+/** 반응할 댓글을 바꿀 때 기본 첫 댓글 문구도 짝을 맞춘다 (사람이 고친 문구는 그대로) */
+const FIRST_PAIRS: Array<[string, string]> = [
+  [FIRST_KEYWORD, FIRST_ALL],
+  [FIRST_YOUTUBE, FIRST_YOUTUBE_ALL],
+  [FIRST_TIKTOK, FIRST_TIKTOK_ALL],
+];
+export function firstTextForMode(text: string, mode: "keyword" | "all"): string {
+  for (const [kw, all] of FIRST_PAIRS) {
+    if (mode === "all" && text === kw) return all;
+    if (mode === "keyword" && text === all) return kw;
+  }
+  return text;
+}
 export const DM_TEXT = "요청하신 {상품명} 링크예요.\n{상품링크}\n궁금한 점은 이 대화로 남겨 주세요.";
 export const DM_BUTTON_TEXT = "요청하신 {상품명} 링크예요.\n아래 버튼을 눌러 주세요.";
 export const DM_STEP1 = "{아이디}님, 댓글 고마워요.\n아래 버튼을 누르면 {상품명} 링크를 보내 드려요.";
@@ -98,15 +116,22 @@ export function defaultConfig(
   opts: { keyword?: string | null; hasProduct?: boolean } = {},
 ): AutomationConfig {
   const yt = !hasDm(platform);
+  // 기본은 모든 댓글 · 이모지만 있는 댓글도 반응 · 기간 제한 없음(사용자 요청, 2026-12-03). 키워드를 받아 열면 키워드 댓글로.
+  // 유튜브만 예외 — 키워드 댓글 · 30일(사용자 결정, 2026-12-03). 답글 50 units · 5분 점검 1 unit이 업로드(1,600)와
+  // 같은 하루 할당량 10,000을 써서, 모든 댓글 · 제한 없음이면 업로드 몫이 줄어든다.
+  const mode = opts.keyword || platform === "YOUTUBE" ? "keyword" : "all";
   const c: AutomationConfig = {
     preset: "link",
-    first: { on: true, text: platform === "YOUTUBE" ? FIRST_YOUTUBE : platform === "TIKTOK" ? FIRST_TIKTOK : FIRST_KEYWORD },
+    first: {
+      on: true,
+      text: firstTextForMode(platform === "YOUTUBE" ? FIRST_YOUTUBE : platform === "TIKTOK" ? FIRST_TIKTOK : FIRST_KEYWORD, mode),
+    },
     trig: {
-      mode: "keyword",
+      mode,
       keywords: opts.keyword ? [opts.keyword] : [],
       match: "contains",
       exclude: ["광고", "홍보"],
-      emojiOnly: true,
+      emojiOnly: false,
     },
     dm: {
       on: !yt,
@@ -125,7 +150,7 @@ export function defaultConfig(
       when: yt ? "all" : "dm",
       texts: [...(platform === "YOUTUBE" ? YOUTUBE_REPLIES : platform === "TIKTOK" ? TIKTOK_REPLIES : INSTAGRAM_REPLIES)],
     },
-    period: { days: 7, backfill: false },
+    period: { days: platform === "YOUTUBE" ? 30 : null, backfill: false },
     moaNo: true,
   };
   return c;
@@ -143,7 +168,7 @@ export function applyPreset(c: AutomationConfig, preset: Preset, platform: Autom
     next.dm.on = !yt;
     next.reply.on = true;
     next.reply.when = yt ? "all" : "dm";
-    next.trig.mode = "keyword";
+    // 반응할 댓글(키워드 · 모든 댓글)은 고른 값을 그대로 둔다 — 기본이 모든 댓글이 된 뒤(2026-12-03)로 키워드로 되돌리지 않는다
   } else if (preset === "comment") {
     next.first.on = true;
     next.dm.on = false;
@@ -328,6 +353,16 @@ export function validateConfig(c: AutomationConfig, ctx: ValidateContext): Confi
     }
   }
 
-  if (c.period.days < 1 || c.period.days > 90) E.period = "기간은 1~90일로 정해 주세요.";
+  if (c.period.days !== null && (c.period.days < 1 || c.period.days > 90)) E.period = "기간은 1~90일로 정해 주세요.";
   return E;
 }
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/** 끝나는 때 — 기간 제한 없음(days = null)이면 null */
+export function periodEnd(c: AutomationConfig, start: Date): Date | null {
+  return c.period.days === null ? null : new Date(start.getTime() + c.period.days * DAY_MS);
+}
+
+/** 기간 한 줄 — "7일" · "제한 없음" */
+export const periodLabel = (c: AutomationConfig) => (c.period.days === null ? "제한 없음" : `${c.period.days}일`);

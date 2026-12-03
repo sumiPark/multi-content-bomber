@@ -13,6 +13,7 @@ import { TokenExpiredError } from "@/lib/platforms/types";
 import {
   configSchema,
   normalizeForPlatform,
+  periodEnd,
   validateConfig,
   type AutomationConfig,
   type AutomationPlatform,
@@ -346,9 +347,10 @@ export async function saveAutomation(input: SaveAutomationInput): Promise<Action
         config: config as unknown as AutomationRow["config"],
         product_id: v.productId,
         // 게시물이 아직 없으면(발행 기다림 · 발행 실패 · 취소) 기간은 게시된 때부터 센다
-        ends_at: !existing.platform_post_id ? null : new Date(start.getTime() + config.period.days * DAY_MS).toISOString(),
-        // 기간을 늘려 끝난 설정이 다시 살아나면 진행 중으로
-        ...(existing.status === "ENDED" && start.getTime() + config.period.days * DAY_MS > Date.now() ? { status: "ACTIVE", paused_reason: null } : {}),
+        // 기간 제한 없음이면 끝나는 때 없음
+        ends_at: !existing.platform_post_id ? null : (periodEnd(config, start)?.toISOString() ?? null),
+        // 기간을 늘려(또는 제한 없음으로 바꿔) 끝난 설정이 다시 살아나면 진행 중으로
+        ...(existing.status === "ENDED" && (periodEnd(config, start)?.getTime() ?? Infinity) > Date.now() ? { status: "ACTIVE", paused_reason: null } : {}),
         // 품절로 멈췄는데 안내 문구를 넣었거나 상품을 바꿨으면 다시 진행
         ...(existing.status === "PAUSED" && existing.paused_reason === "SOLDOUT" && (!product?.soldOut || config.dm.soldout.trim())
           ? { status: "ACTIVE", paused_reason: null }
@@ -381,7 +383,7 @@ export async function saveAutomation(input: SaveAutomationInput): Promise<Action
         config: config as unknown as AutomationRow["config"],
         status: waiting ? "WAITING" : "ACTIVE",
         starts_at: waiting ? null : now.toISOString(),
-        ends_at: waiting ? null : new Date(now.getTime() + config.period.days * DAY_MS).toISOString(),
+        ends_at: waiting ? null : (periodEnd(config, now)?.toISOString() ?? null),
         first_comment_status: !waiting && config.first.on && config.first.text.trim() ? "PENDING" : "NONE",
         created_by: auth.userId,
       })

@@ -10,6 +10,7 @@
 // 시리즈 회차 기록(recordSeriesEpisode)은 아직 publish-processor 안에 있다. 옮길 때 이 파일로 모은다.
 import type { createServiceClient } from "@/lib/supabase/service";
 import { revealForPublishedJob } from "@/lib/moa/content-links";
+import { periodEnd } from "@/lib/post-automations/config";
 import { parseConfig, postFirstComment } from "@/lib/post-automations/server";
 import type { Json } from "@/types/database";
 
@@ -22,7 +23,6 @@ export interface PublishedContext {
   platformPostUrl: string;
 }
 
-const DAY_MS = 24 * 60 * 60_000;
 /** 발행 때문에 멈춘 이유 — 발행 상태가 바뀌면 다시 기다리거나 시작한다 */
 export const PUBLISH_PAUSE_REASONS = ["PUBLISH_FAILED", "PUBLISH_CANCELLED"] as const;
 
@@ -109,7 +109,7 @@ export async function startAutomationForPost(
       post_permalink: post.platformPostUrl || null,
       post_posted_at: now.toISOString(),
       starts_at: now.toISOString(),
-      ends_at: new Date(now.getTime() + cfg.period.days * DAY_MS).toISOString(),
+      ends_at: periodEnd(cfg, now)?.toISOString() ?? null, // 기간 제한 없음이면 끝나는 때 없음
       first_comment_status: cfg.first.on && cfg.first.text.trim() ? "PENDING" : "NONE",
     })
     .eq("id", row.id)

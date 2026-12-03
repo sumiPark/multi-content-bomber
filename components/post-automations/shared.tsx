@@ -4,7 +4,7 @@ import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { Flag, Hourglass, ImageIcon, Pause, Play, XIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { effectiveReplyWhen, type AutomationConfig } from "@/lib/post-automations/config";
+import { effectiveReplyWhen, periodLabel, type AutomationConfig } from "@/lib/post-automations/config";
 import { cn } from "@/lib/utils";
 import type { AutomationView } from "./types";
 
@@ -222,7 +222,7 @@ export function templateSummary(c: AutomationConfig): string {
   if (c.first.on) parts.push("첫 댓글");
   if (c.dm.on) parts.push(`DM ${FORMAT_LABEL[c.dm.format]}`);
   if (c.reply.on) parts.push(`답글 ${c.reply.texts.filter((t) => t.trim()).length}개`);
-  parts.push(`${c.period.days}일`);
+  parts.push(periodLabel(c));
   return parts.join(" · ");
 }
 

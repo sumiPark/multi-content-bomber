@@ -30,9 +30,9 @@ import { PlatformIcon } from "@/components/ui/platform-icon";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { Segmented } from "@/components/ui/segmented";
 import { toast } from "@/components/ui/toast";
-import { renderText, withUtm, type AutomationConfig } from "@/lib/post-automations/config";
+import { periodEnd, renderText, withUtm, type AutomationConfig } from "@/lib/post-automations/config";
 import { cn } from "@/lib/utils";
-import { DAY_MS, FORMAT_LABEL, MonthDay, StatusBadge, Thumb, captionTitle, replyText, triggerText } from "./shared";
+import { FORMAT_LABEL, MonthDay, StatusBadge, Thumb, captionTitle, replyText, triggerText } from "./shared";
 import type { AutomationView, ProductView } from "./types";
 
 export type EventFilter = "all" | "check" | "fail" | "skip";
@@ -132,7 +132,7 @@ export function AutomationDrawer({
   };
   const R = (t: string) => renderText(c, t, ctx);
   const start = a.startsAt ? new Date(a.startsAt) : null;
-  const end = a.endsAt ? new Date(a.endsAt) : start ? new Date(start.getTime() + c.period.days * DAY_MS) : null;
+  const end = a.endsAt ? new Date(a.endsAt) : start ? periodEnd(c, start) : null;
 
   function resolve(e: EventView, how: "MARKED_SENT" | "RESENT") {
     setBusyEvent(e.id);
@@ -219,6 +219,12 @@ export function AutomationDrawer({
                   <>
                     <MonthDay iso={start} /> ~ <MonthDay iso={end} />
                   </>
+                ) : start ? (
+                  <>
+                    <MonthDay iso={start} />부터 · 기간 제한 없음
+                  </>
+                ) : c.period.days === null ? (
+                  "발행되면 시작 · 기간 제한 없음"
                 ) : (
                   `발행되면 ${c.period.days}일 동안`
                 )}
