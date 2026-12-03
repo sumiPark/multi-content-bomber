@@ -10,6 +10,7 @@ import { collectMetricsNowAction } from "@/app/(dashboard)/analytics/actions";
 import {
   ProfileScoreCard,
   ProfileScoreOverview,
+  summarize,
   type ProfileScoreAccount,
   type ReviewRow,
 } from "@/components/account-review/profile-review";
@@ -17,6 +18,7 @@ import { BenchmarkView } from "@/components/benchmark/benchmark-view";
 import { AnalyticsTabs, type AnalyticsTab } from "@/components/analytics/analytics-tabs";
 import { CollectNowButton } from "@/components/analytics/collect-now-button";
 import { PostPerformance } from "@/components/posts/post-performance";
+import { AutoRefresh } from "@/components/ui/auto-refresh";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import type { ProfileSnapshot } from "@/lib/account-review/types";
@@ -243,7 +245,8 @@ export default async function AnalyticsPage({
         {tab === "posts" && accounts.length > 0 && (
           <CollectNowButton
             action={collectMetricsNowAction}
-            doneText="수집을 시작했어요. 2~3분 뒤 새로고침하세요."
+            doneText="수집을 시작했어요. 2~3분 뒤 결과가 화면에 자동으로 표시돼요."
+            refreshForSeconds={300}
           />
         )}
       </header>
@@ -272,6 +275,10 @@ export default async function AnalyticsPage({
             )
           ) : tab === "profile" ? (
             <section aria-label="프로필 점수" className="space-y-3">
+              {/* 채점 중인 계정이 있으면 끝날 때까지 저절로 새로 고친다 — "새로고침하세요" 안내 대신(2026-12-03) */}
+              <AutoRefresh
+                active={scoreAccounts.some((a) => a.active && summarize(reviewsByAccount.get(a.id) ?? []).busy)}
+              />
               <ProfileScoreOverview accounts={scoreAccounts} histories={reviewsByAccount} />
               {scoreAccounts
                 .filter((a) => a.active)

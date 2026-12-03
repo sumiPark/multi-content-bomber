@@ -345,7 +345,7 @@ export function ProfileScoreCard({
             {s.busy ? (
               <p className="flex items-center gap-1.5 text-xs text-primary">
                 <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                채점 중이에요. 1~2분 뒤 새로고침하세요.
+                채점 중이에요. 끝나면 새 점수가 화면에 자동으로 표시돼요.
               </p>
             ) : (
               s.latest?.finished_at && (

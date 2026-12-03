@@ -165,9 +165,6 @@ export function BlockList({
   const [form, setForm] = useState<BlockFormTarget | null>(null);
   const [removing, setRemoving] = useState<MoaBlockView | null>(null);
   const [removeAll, setRemoveAll] = useState(false);
-  // 판매 중이 아닌 상품 카드를 끌 때 — 재입고되면 다시 켤지 묻는다 (0065)
-  const [turningOff, setTurningOff] = useState<MoaBlockView | null>(null);
-  const [reenable, setReenable] = useState(true);
   const sharedWith = (b: MoaBlockView | null): string[] => (b?.sharedKey ? (sharedPages[b.sharedKey] ?? []) : []);
   // 블록 추가 메뉴 — 맨 위 버튼(그룹 밖) 또는 그룹의 + 버튼(그 그룹)
   const [adding, setAdding] = useState<{ groupId: string | null } | null>(null);
@@ -460,7 +457,25 @@ export function BlockList({
               </Badge>
             )}
             {b.linkStatus === "broken" && <Badge variant="destructive">링크 열리지 않음</Badge>}
-            {!b.enabled && b.reenableOnRestock && <Badge variant="default">재입고되면 켜짐</Badge>}
+            {!b.enabled && b.reenableOnRestock && (
+              <span className="inline-flex items-center gap-1.5">
+                <Badge variant="default">재입고되면 켜짐</Badge>
+                {/* 끌 때 묻지 않고 "재입고되면 켜기"로 끄니, 다른 이유로 내린 카드는 여기서 푼다(2026-12-03) */}
+                {canManage && (
+                  <button
+                    type="button"
+                    disabled={pending}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      run(() => toggleBlock({ blockId: b.id, enabled: false, reenableOnRestock: false }), withPages("재입고돼도 켜지 않아요."));
+                    }}
+                    className="text-xs font-medium text-primary hover:underline disabled:opacity-50"
+                  >
+                    다시 켜지 않기
+                  </button>
+                )}
+              </span>
+            )}
           </div>
           {blockContent[b.id] && <p className="mt-0.5 truncate text-xs text-muted-foreground">“{blockContent[b.id]}” 콘텐츠에서 연결</p>}
           {b.linkStatus === "broken" && b.linkError && <p className="mt-0.5 text-xs text-risk">{b.linkError}</p>}
@@ -514,10 +529,18 @@ export function BlockList({
               title={b.enabled ? (b.kind === "GROUP" ? "그룹 전체 끄기(숨김)" : "끄기(숨김)") : b.kind === "GROUP" ? "그룹 전체 켜기" : "켜기"}
               disabled={pending}
               onClick={() => {
-                // 판매 중이 아닌 상품 카드를 끌 때만 "재입고되면 다시 켜기"를 묻는다
+                // 판매 중이 아닌 상품 카드는 묻지 않고 "재입고되면 다시 켜기"로 끈다(2026-12-03 — 예전엔 확인창으로 물었다).
+                // 다른 이유로 내리는 거라면 카드의 '다시 켜지 않기'로 푼다.
                 if (b.enabled && b.kind === "PRODUCT" && b.product?.landingStatus !== "on_sale") {
-                  setReenable(true);
-                  setTurningOff(b);
+                  run(
+                    () => toggleBlock({ blockId: b.id, enabled: false, reenableOnRestock: true }),
+                    (res) => {
+                      const base = res.reenable
+                        ? "껐어요. 재입고되면 다시 켜요. 다른 이유로 내린 거라면 카드의 '다시 켜지 않기'를 누르세요."
+                        : "껐어요. 방문자에게 안 보여요.";
+                      return res.pages > 1 ? `${base} 공통 블록이라 ${res.pages}개 페이지에 같이 적용했어요.` : base;
+                    },
+                  );
                   return;
                 }
                 const msg =
@@ -745,37 +768,6 @@ export function BlockList({
           onClose={() => setForm(null)}
         />
       )}
-
-      <ConfirmDialog
-        open={!!turningOff}
-        title="이 카드를 끌까요?"
-        confirmLabel="끄기"
-        pending={pending}
-        onConfirm={() => {
-          const b = turningOff;
-          if (!b) return;
-          setTurningOff(null);
-          run(
-            () => toggleBlock({ blockId: b.id, enabled: false, reenableOnRestock: reenable }),
-            (res) => {
-              const base = res.reenable ? "껐어요. 재입고되면 다시 켜요." : "껐어요. 방문자에게 안 보여요.";
-              return res.pages > 1 ? `${base} 공통 블록이라 ${res.pages}개 페이지에 같이 적용했어요.` : base;
-            },
-          );
-        }}
-        onClose={() => setTurningOff(null)}
-      >
-        <p className="text-sm text-ink-2">“{turningOff ? blockName(turningOff) : ""}”을(를) 방문자에게 안 보이게 해요.</p>
-        <label className="mt-3 flex items-start gap-2 text-sm">
-          <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={reenable} onChange={(e) => setReenable(e.target.checked)} />
-          <span>
-            재입고되면 다시 켜기
-            <span className="block text-xs text-muted-foreground">
-              지금 판매 중이 아니라서 물어봐요. 판매 상태 점검(3분마다)에서 판매 중이 확인되면 자동으로 켜요. 다른 이유로 내리는 거라면 체크를 풀어 주세요.
-            </span>
-          </span>
-        </label>
-      </ConfirmDialog>
 
       <ConfirmDialog
         open={!!removing}

@@ -39,6 +39,7 @@ import {
   generateCaptionsAction,
   regenerateCaptionsAction,
   saveDraftAction,
+  updateCaptionsAction,
   type CreateBlankContentResult,
   type GenerateCaptionsResult,
   type RegenerateCaptionsResult,
@@ -84,9 +85,10 @@ const STEPS = [
   { key: 1, label: "계정 고르기", description: "올릴 계정을 고르세요. 그룹마다 한 번에 고를 수 있어요." },
   { key: 2, label: "사진 · 영상", description: "계정마다 올릴 수 있는 형식인지 바로 확인해요." },
   { key: 3, label: "캡션 쓰기", description: "플랫폼마다 글자 수 · 해시태그 규칙에 맞춰 따로 써요." },
-  { key: 4, label: "미리 보기", description: "계정마다 어떻게 보일지 확인하세요." },
-  { key: 5, label: "올릴 시각", description: "바로 올리거나 시각을 정하세요." },
+  // 미리 보기는 입력이 없는 단계라 올릴 시각과 합쳤다 — 클릭 한 번 줄임(사용자 요청, 2026-12-03)
+  { key: 4, label: "확인 · 올리기", description: "계정마다 어떻게 보일지 확인하고, 바로 올리거나 시각을 정하세요." },
 ];
+const LAST_STEP = STEPS.length;
 
 const PLATFORM_LABEL: Record<Platform, string> = {
   INSTAGRAM: "인스타그램",
@@ -183,16 +185,25 @@ export function UploadWizard({
   const router = useRouter();
   const draft = initialDraft;
   // 이어서 하기: 지금도 고를 수 있는 계정만 되살린다(그 사이 연결이 끊긴 계정은 뺀다).
-  const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>(() =>
-    draft
-      ? draft.state.accountIds.filter((id) =>
-          socialAccounts.some((a) => a.id === id && a.is_active),
-        )
-      : [],
-  );
+  const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>(() => {
+    if (draft) {
+      return draft.state.accountIds.filter((id) =>
+        socialAccounts.some((a) => a.id === id && a.is_active),
+      );
+    }
+    // 고를 수 있는 계정이 하나뿐이면 미리 골라 둔다(2026-12-03)
+    const active = socialAccounts.filter((a) => a.is_active);
+    return active.length === 1 ? [active[0].id] : [];
+  });
   const [step, setStep] = useState(() =>
-    draft ? (selectedAccountIds.length > 0 ? draft.state.step : 1) : 1,
+    draft ? (selectedAccountIds.length > 0 ? Math.min(draft.state.step, LAST_STEP) : 1) : 1,
   );
+  // 한 번이라도 들어간 가장 뒤 단계 — 왼쪽 단계 목록에서 거기까지는 앞으로도 바로 건너뛸 수 있다
+  const [furthestStep, setFurthestStep] = useState(step);
+  function moveTo(next: number) {
+    setStep(next);
+    setFurthestStep((f) => Math.max(f, next));
+  }
   const [mediaType, setMediaType] = useState<MediaType>(
     draft?.mediaType ?? "IMAGE",
   );
@@ -460,7 +471,8 @@ export function UploadWizard({
 
   const canAdvanceStep3 = !!captions;
 
-  const canAdvanceStep4 =
+  // 마지막 단계에서 올리기를 누를 수 있는지 — 캡션 · 계정이 있고 미디어 규격에 맞을 때
+  const canComplete =
     !!captions &&
     selectedAccountIds.length > 0 &&
     (validation?.ok ?? false);
@@ -508,14 +520,45 @@ export function UploadWizard({
     setCoverBlob(blob);
   }
 
-  function toggleAccount(id: string, checked: boolean) {
-    setSelectedAccountIds((prev) =>
-      checked ? [...prev, id] : prev.filter((x) => x !== id),
+  // 계정을 바꿔도 써 둔 캡션은 지킨다(2026-12-03 — 예전엔 계정 하나만 바꿔도 다 지웠다).
+  // 남은 플랫폼 캡션은 그대로, 새 플랫폼은 빈 칸으로 더하고, 뺀 플랫폼 캡션은 다시 고를 때 되살리려고 잠깐 둔다.
+  // DB 반영은 다음 단계로 넘어갈 때(syncAdjustedCaptions) 한 번만 한다.
+  const captionsAdjustedRef = useRef(false);
+  const platformAddedRef = useRef(false);
+  const removedCaptionsRef = useRef<Captions>({});
+  function changeAccounts(nextIds: string[]) {
+    setSelectedAccountIds(nextIds);
+    if (!captions) return;
+    const platforms = new Set(
+      socialAccounts.filter((a) => nextIds.includes(a.id)).map((a) => a.platform),
     );
-    // 계정 변경 시 captions stale 처리
-    setCaptions(null);
-    setContentId(null);
-    setThumbnailUrls([]);
+    const fitted = fitCaptionsToPlatforms(captions, platforms, removedCaptionsRef.current);
+    if (!fitted.changed) return;
+    removedCaptionsRef.current = fitted.removed;
+    if (fitted.added) platformAddedRef.current = true;
+    captionsAdjustedRef.current = true;
+    setCaptions(fitted.captions);
+  }
+
+  function toggleAccount(id: string, checked: boolean) {
+    changeAccounts(
+      checked
+        ? [...selectedAccountIds, id]
+        : selectedAccountIds.filter((x) => x !== id),
+    );
+  }
+
+  // 계정을 바꿔 고친 캡션을 콘텐츠에 저장한다. 실패하면 다음 단계로 넘어가지 않는다.
+  async function syncAdjustedCaptions(): Promise<boolean> {
+    if (!captionsAdjustedRef.current || !contentId || !captions) return true;
+    const result = await updateCaptionsAction({ contentId, captions });
+    if (!result.ok) {
+      setError(result.error);
+      return false;
+    }
+    captionsAdjustedRef.current = false;
+    setSavedAt(result.savedAt);
+    return true;
   }
 
   // 올린 사진 · 영상의 지문 — 같은 파일 · 순서 · 커버 · 표지 이미지면 다시 올리지 않는다
@@ -536,12 +579,36 @@ export function UploadWizard({
       : `V|${videoFile ? sig(videoFile) : ""}|${coverSeconds ?? ""}|${blobId(coverImage)}`;
   }
 
-  async function advanceFromStep2() {
+  // target: 2단계를 넘긴 뒤 갈 단계. 왼쪽 단계 목록에서 앞으로 건너뛸 때 3보다 크다.
+  async function advanceFromStep2(target = 3) {
     setError(null);
-    if (!canAdvanceStep2) return;
+    if (!canAdvanceStep2) {
+      // 1단계에서 건너뛰려 했는데 사진 · 영상이 맞지 않으면 2단계에서 멈춰 이유를 보여 준다
+      if (step !== 2) moveTo(2);
+      return;
+    }
+    // 캡션이 지워졌거나(미디어가 바뀜) 새 플랫폼 칸이 생겼으면 캡션 단계에 멈춘다
+    const finish = async (captionsReset: boolean) => {
+      if (captionsReset) {
+        captionsAdjustedRef.current = false;
+        platformAddedRef.current = false;
+        removedCaptionsRef.current = {};
+      } else if (!(await syncAdjustedCaptions())) {
+        return;
+      }
+      const stopAtCaption = captionsReset || !captions || platformAddedRef.current;
+      if (stopAtCaption || target <= 3) {
+        platformAddedRef.current = false;
+        moveTo(3);
+      } else {
+        moveTo(target);
+      }
+    };
     // 글만 올리기 — 올릴 파일이 없다. 사진 · 영상으로 캡션을 만들어 둔 콘텐츠였다면 캡션을 다시 쓰게 한다.
     if (mediaType === "TEXT") {
-      if (contentId && uploadedKeyRef.current !== "T" && !(resumedMedia && mediaPaths.length === 0)) {
+      const reset =
+        !!contentId && uploadedKeyRef.current !== "T" && !(resumedMedia && mediaPaths.length === 0);
+      if (reset) {
         setCaptions(null);
         setContentId(null);
         setSavedAt(null);
@@ -551,16 +618,16 @@ export function UploadWizard({
       setMediaPaths([]);
       setAnalyzePaths([]);
       setMediaMetadata({});
-      setStep(3);
+      await finish(reset);
       return;
     }
     if (usingResumedMedia) {
-      setStep(3);
+      await finish(false);
       return;
     }
     // 이미 올린 것과 같은 사진 · 영상(커버 포함)이면 다시 올리지 않는다 — 다시 올리면 써 둔 캡션이 지워졌다(2026-11-04)
     if (mediaPaths.length > 0 && uploadedKeyRef.current === mediaKey()) {
-      setStep(3);
+      await finish(false);
       return;
     }
     setUploading(true);
@@ -658,7 +725,7 @@ export function UploadWizard({
         setSavedAt(null);
         setThumbnailUrls([]);
       }
-      setStep(3);
+      await finish(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "업로드 실패");
     } finally {
@@ -767,7 +834,29 @@ export function UploadWizard({
       const ok = await captionRef.current.commit();
       if (!ok) return; // 저장 실패 시 CaptionResult가 에러를 표시하므로 멈춘다.
     }
-    setStep(4);
+    moveTo(4);
+  }
+
+  // 왼쪽 단계 목록에서 고른 단계로 간다. 뒤로는 바로, 앞으로는 한 번 들어갔던 단계까지만 —
+  // 그 사이 단계를 넘길 때 하는 일(사진 · 영상 업로드 확인, 캡션 저장)은 그대로 거친다(2026-12-03).
+  async function jumpTo(target: number) {
+    if (target === step) return;
+    if (target < step) {
+      moveTo(target);
+      return;
+    }
+    if (target > furthestStep) return;
+    if (step === 1) {
+      if (!canAdvanceStep1) return;
+      if (target === 2) moveTo(2);
+      else await advanceFromStep2(target);
+      return;
+    }
+    if (step === 2) {
+      await advanceFromStep2(target);
+      return;
+    }
+    if (step === 3) await advanceFromStep3();
   }
 
   function handleSwitchCaptionMode(next: CaptionMode) {
@@ -783,6 +872,9 @@ export function UploadWizard({
         "이미 작성/생성된 캡션이 있어요. 모드를 바꾸면 기존 내용이 사라지고 처음부터 다시 시작합니다. 계속할까요?",
       );
       if (!ok) return;
+      captionsAdjustedRef.current = false;
+      platformAddedRef.current = false;
+      removedCaptionsRef.current = {};
       setCaptions(null);
       setCaptionReviewNotes([]);
       setContentId(null);
@@ -896,6 +988,8 @@ export function UploadWizard({
       const ok = await captionRef.current.commit();
       if (!ok) return;
     }
+    // 계정을 바꿔 맞춘 캡션도 먼저 저장한다(이어서 할 때 칸이 맞게)
+    if (!(await syncAdjustedCaptions())) return;
     setSavingDraft(true);
     const state: WizardDraftState = {
       step: Math.max(3, step),
@@ -930,7 +1024,7 @@ export function UploadWizard({
   const busy = uploading || generating || completing || savingDraft;
   const currentStep = STEPS[step - 1];
 
-  // 3 · 4 · 5단계 아래 줄의 '임시 저장' — 캡션을 만든 뒤(콘텐츠가 생긴 뒤)부터 누를 수 있다.
+  // 3 · 4단계 아래 줄의 '임시 저장' — 캡션을 만든 뒤(콘텐츠가 생긴 뒤)부터 누를 수 있다.
   const draftButton = (
     <Button
       variant="ghost"
@@ -958,7 +1052,8 @@ export function UploadWizard({
       <StepIndicator
         current={step}
         steps={STEPS}
-        onJump={setStep}
+        furthest={furthestStep}
+        onJump={(s) => void jumpTo(s)}
         disabled={busy}
       />
 
@@ -1013,13 +1108,8 @@ export function UploadWizard({
             internalTitle={internalTitle}
             onChangeInternalTitle={setInternalTitle}
             onToggle={toggleAccount}
-            onSetSelection={(ids) => {
-              setSelectedAccountIds(ids);
-              setCaptions(null);
-              setContentId(null);
-              setThumbnailUrls([]);
-            }}
-            onNext={() => setStep(2)}
+            onSetSelection={changeAccounts}
+            onNext={() => moveTo(2)}
             canAdvance={canAdvanceStep1}
           />
         )}
@@ -1040,8 +1130,8 @@ export function UploadWizard({
             onSwitchType={switchMediaType}
             onChangeFiles={handleChangeFiles}
             onChangeVideo={handleChangeVideo}
-            onPrev={() => setStep(1)}
-            onNext={advanceFromStep2}
+            onPrev={() => moveTo(1)}
+            onNext={() => void advanceFromStep2()}
             canAdvance={canAdvanceStep2}
             usingResumedMedia={usingResumedMedia}
             textAllowed={textAllowed}
@@ -1073,7 +1163,7 @@ export function UploadWizard({
             onCaptionsSaved={setCaptions}
             onSavedAtChange={setSavedAt}
             captionRef={captionRef}
-            onPrev={() => setStep(2)}
+            onPrev={() => moveTo(2)}
             onNext={advanceFromStep3}
             canAdvance={canAdvanceStep3}
             draftButton={draftButton}
@@ -1082,26 +1172,23 @@ export function UploadWizard({
         )}
 
         {step === 4 && (
-          <Step4Review
-            selectedAccounts={selectedAccounts}
-            selectedPlatforms={selectedPlatforms}
-            captions={captions}
-            validation={validation}
-            mediaType={mediaType}
-            mediaCount={
-              mediaType === "IMAGE" ? files.length : videoFile ? 1 : 0
-            }
-            thumbnailUrl={thumbnailUrls[0] ?? null}
-            onJump={setStep}
-            onPrev={() => setStep(3)}
-            onNext={() => setStep(5)}
-            canAdvance={canAdvanceStep4}
-            draftButton={draftButton}
-          />
-        )}
-
-        {step === 5 && (
           <Step5Schedule
+            reviewSection={
+              <ReviewSection
+                selectedAccounts={selectedAccounts}
+                selectedPlatforms={selectedPlatforms}
+                captions={captions}
+                validation={validation}
+                mediaType={mediaType}
+                mediaCount={
+                  mediaType === "IMAGE" ? files.length : videoFile ? 1 : 0
+                }
+                thumbnailUrl={thumbnailUrls[0] ?? null}
+                onJump={moveTo}
+                canComplete={canComplete}
+              />
+            }
+            canComplete={canComplete}
             scheduleMode={scheduleMode}
             scheduledAt={scheduledAt}
             selectedAccountCount={selectedAccountIds.length}
@@ -1120,7 +1207,7 @@ export function UploadWizard({
             completing={completing}
             onChangeMode={setScheduleMode}
             onChangeScheduledAt={setScheduledAt}
-            onPrev={() => setStep(4)}
+            onPrev={() => moveTo(3)}
             onComplete={handleComplete}
             draftButton={draftButton}
             moaSection={
@@ -1264,6 +1351,49 @@ function formatLocalInput(v: string): string {
   const m = v.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
   if (!m) return v;
   return `${Number(m[2])}월 ${Number(m[3])}일 ${m[4]}:${m[5]}`;
+}
+
+const CAPTION_KEY: Record<Platform, keyof Captions> = {
+  YOUTUBE: "youtube",
+  INSTAGRAM: "instagram",
+  TIKTOK: "tiktok",
+  THREADS: "threads",
+};
+
+// 고른 플랫폼에 맞춰 캡션 칸을 맞춘다 — 남은 칸은 그대로, 빠진 칸은 removed에 두고, 새 칸은 예전에 뺀 글이 있으면
+// 되살리고 없으면 빈 칸(직접 쓰기 빈 캡션과 같은 모양, app/(dashboard)/actions.ts buildBlankCaptions).
+function fitCaptionsToPlatforms(
+  captions: Captions,
+  platforms: Set<Platform>,
+  removedBefore: Captions,
+): { captions: Captions; removed: Captions; added: boolean; changed: boolean } {
+  const next: Captions = {};
+  const removed: Captions = { ...removedBefore };
+  let added = false;
+  let changed = false;
+  for (const platform of Object.keys(CAPTION_KEY) as Platform[]) {
+    const key = CAPTION_KEY[platform];
+    const current = captions[key];
+    if (platforms.has(platform)) {
+      if (current) {
+        Object.assign(next, { [key]: current });
+      } else {
+        const restored =
+          removed[key] ??
+          (key === "youtube"
+            ? { title: "", description: "", hashtags: [], category: "" }
+            : { caption: "", hashtags: [] });
+        Object.assign(next, { [key]: restored });
+        delete removed[key];
+        added = true;
+        changed = true;
+      }
+    } else if (current) {
+      Object.assign(removed, { [key]: current });
+      changed = true;
+    }
+  }
+  return { captions: next, removed, added, changed };
 }
 
 function captionPlatformCount(captions: Captions | null): number {
@@ -2270,10 +2400,10 @@ interface PresetSummary {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Step 4 — 미리 보기
+// 마지막 단계 위쪽 — 미리 보기 (예전 4단계, 2026-12-03 올릴 시각과 합침)
 // ─────────────────────────────────────────────────────────────────────────────
 
-function Step4Review({
+function ReviewSection({
   selectedAccounts,
   selectedPlatforms,
   captions,
@@ -2282,10 +2412,7 @@ function Step4Review({
   mediaCount,
   thumbnailUrl,
   onJump,
-  onPrev,
-  onNext,
-  canAdvance,
-  draftButton,
+  canComplete,
 }: {
   selectedAccounts: {
     id: string;
@@ -2299,97 +2426,81 @@ function Step4Review({
   mediaCount: number;
   thumbnailUrl: string | null;
   onJump: (step: number) => void;
-  onPrev: () => void;
-  onNext: () => void;
-  canAdvance: boolean;
-  draftButton: React.ReactNode;
+  canComplete: boolean;
 }) {
   const verdicts = validation?.perPlatform ?? [];
   const blocked = verdicts.filter((v) => v.status === "blocked").length;
   const warned = verdicts.filter((v) => v.status === "warning").length;
   const captionCount = captionPlatformCount(captions);
   return (
-    <>
-      <StepBody>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {blocked > 0 ? (
-            <Badge variant="destructive">
-              <OctagonAlert />
-              올릴 수 없는 플랫폼 {blocked}개
-            </Badge>
-          ) : warned > 0 ? (
-            <Badge variant="warn">
-              <AlertTriangle />
-              확인 필요 {warned}개
-            </Badge>
-          ) : (
-            <Badge variant="ok">
-              <CircleCheck />
-              미디어 규격 맞아요
-            </Badge>
-          )}
-          {captions ? (
-            <Badge variant="ok">
-              <CircleCheck />
-              캡션 {captionCount}개 플랫폼 썼어요
-            </Badge>
-          ) : (
-            <Badge variant="destructive">
-              <OctagonAlert />
-              캡션을 아직 안 썼어요
-            </Badge>
-          )}
-          <span className="ml-auto flex gap-1">
-            <Button variant="ghost" size="sm" onClick={() => onJump(1)}>
-              계정 바꾸기
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => onJump(2)}>
-              {mediaType === "IMAGE" ? "사진" : mediaType === "VIDEO" ? "영상" : "올릴 것"} 바꾸기
-            </Button>
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-[repeat(auto-fill,200px)]">
-          {selectedPlatforms.map((p) => (
-            <PreviewCard
-              key={p}
-              platform={p}
-              accounts={selectedAccounts.filter((a) => a.platform === p)}
-              captions={captions}
-              verdict={verdicts.find((v) => v.platform === p)}
-              mediaType={mediaType}
-              mediaCount={mediaCount}
-              thumbnailUrl={thumbnailUrl}
-              onEdit={() => onJump(3)}
-            />
-          ))}
-        </div>
-        <p className="text-xs text-muted-foreground">
-          실제 앱 화면과 줄바꿈 · 잘리는 위치가 조금 다를 수 있어요.
-        </p>
-
-        {!canAdvance && (
-          <div className="flex gap-2.5 rounded-lg bg-warn-soft px-3.5 py-3 text-sm text-ink-2">
-            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warn" />
-            <p>
-              올릴 수 없는 항목이 있어요. 위 버튼으로 해당 단계로 돌아가 고쳐
-              주세요.
-            </p>
-          </div>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {blocked > 0 ? (
+          <Badge variant="destructive">
+            <OctagonAlert />
+            올릴 수 없는 플랫폼 {blocked}개
+          </Badge>
+        ) : warned > 0 ? (
+          <Badge variant="warn">
+            <AlertTriangle />
+            확인 필요 {warned}개
+          </Badge>
+        ) : (
+          <Badge variant="ok">
+            <CircleCheck />
+            미디어 규격 맞아요
+          </Badge>
         )}
-      </StepBody>
-      <StepFooter>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={onPrev}>
-            이전
+        {captions ? (
+          <Badge variant="ok">
+            <CircleCheck />
+            캡션 {captionCount}개 플랫폼 썼어요
+          </Badge>
+        ) : (
+          <Badge variant="destructive">
+            <OctagonAlert />
+            캡션을 아직 안 썼어요
+          </Badge>
+        )}
+        <span className="ml-auto flex gap-1">
+          <Button variant="ghost" size="sm" onClick={() => onJump(1)}>
+            계정 바꾸기
           </Button>
-          {draftButton}
+          <Button variant="ghost" size="sm" onClick={() => onJump(2)}>
+            {mediaType === "IMAGE" ? "사진" : mediaType === "VIDEO" ? "영상" : "올릴 것"} 바꾸기
+          </Button>
+        </span>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-[repeat(auto-fill,200px)]">
+        {selectedPlatforms.map((p) => (
+          <PreviewCard
+            key={p}
+            platform={p}
+            accounts={selectedAccounts.filter((a) => a.platform === p)}
+            captions={captions}
+            verdict={verdicts.find((v) => v.platform === p)}
+            mediaType={mediaType}
+            mediaCount={mediaCount}
+            thumbnailUrl={thumbnailUrl}
+            onEdit={() => onJump(3)}
+          />
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        실제 앱 화면과 줄바꿈 · 잘리는 위치가 조금 다를 수 있어요.
+      </p>
+
+      {!canComplete && (
+        <div className="flex gap-2.5 rounded-lg bg-warn-soft px-3.5 py-3 text-sm text-ink-2">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warn" />
+          <p>
+            올릴 수 없는 항목이 있어요. 위 버튼으로 해당 단계로 돌아가 고쳐
+            주세요.
+          </p>
         </div>
-        <Button onClick={onNext} disabled={!canAdvance}>
-          다음: {STEPS[4].label}
-        </Button>
-      </StepFooter>
-    </>
+      )}
+    </div>
   );
 }
 
@@ -2495,7 +2606,7 @@ function PreviewCard({
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Step 5 — 올릴 시각
+// 마지막 단계 — 미리 보기 + 올릴 시각
 // ─────────────────────────────────────────────────────────────────────────────
 
 // 자주 쓰는 시각 — 편성 칸(08 · 12 · 18 · 21시)과 같은 시각. 늘 미래가 되도록 내일만 둔다.
@@ -2509,6 +2620,8 @@ function tomorrowAt(hour: number): string {
 }
 
 function Step5Schedule({
+  reviewSection,
+  canComplete,
   scheduleMode,
   scheduledAt,
   selectedAccountCount,
@@ -2527,6 +2640,10 @@ function Step5Schedule({
   moaSection,
   automationSection,
 }: {
+  /** 계정마다 어떻게 보일지 — 맨 위에 보인다 */
+  reviewSection: React.ReactNode;
+  /** 막힌 항목(미디어 규격 · 캡션 없음)이 있으면 false — 올리기 버튼을 막는다 */
+  canComplete: boolean;
   scheduleMode: ScheduleMode;
   scheduledAt: string;
   selectedAccountCount: number;
@@ -2557,16 +2674,21 @@ function Step5Schedule({
   return (
     <>
       <StepBody>
-        <Segmented<ScheduleMode>
-          ariaLabel="올릴 때"
-          value={scheduleMode}
-          onChange={onChangeMode}
-          disabled={completing}
-          options={[
-            { value: "now", label: "바로 올리기" },
-            { value: "scheduled", label: "시각 정해서 올리기" },
-          ]}
-        />
+        {reviewSection}
+
+        <div className="space-y-1.5 border-t pt-5">
+          <p className="text-sm font-semibold text-ink-2">올릴 때</p>
+          <Segmented<ScheduleMode>
+            ariaLabel="올릴 때"
+            value={scheduleMode}
+            onChange={onChangeMode}
+            disabled={completing}
+            options={[
+              { value: "now", label: "바로 올리기" },
+              { value: "scheduled", label: "시각 정해서 올리기" },
+            ]}
+          />
+        </div>
 
         {scheduleMode === "scheduled" ? (
           <div className="space-y-4">
@@ -2719,7 +2841,7 @@ function Step5Schedule({
           </Button>
           {draftButton}
         </div>
-        <Button onClick={onComplete} disabled={completing || missingTime || (scheduleMode === "scheduled" && pastPicked)}>
+        <Button onClick={onComplete} disabled={!canComplete || completing || missingTime || (scheduleMode === "scheduled" && pastPicked)}>
           {scheduleMode === "scheduled" ? <CalendarCheck /> : <Send />}
           {completing
             ? "등록 중…"

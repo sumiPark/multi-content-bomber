@@ -139,7 +139,13 @@ export function SettingsModal({
   const [product, setProduct] = useState<ProductView | null>(target.product);
   // DM이 켜져 있으면 DM 칸은 펼친 채로 연다 — 접혀 있으면 보내는 형태 · 문구가 안 보인다(2026-12-03 지적)
   const [open, setOpen] = useState<Set<SectionKey>>(
-    () => new Set<SectionKey>([...(cfg.preset === "custom" ? (["first"] as const) : []), ...(cfg.dm.on && !yt ? (["dm"] as const) : [])]),
+    // 키워드 댓글인데 키워드가 비어 있으면(유튜브 기본) 키워드 칸도 펼쳐 둔다 — 접혀 있으면 저장 오류가 난 뒤에야 보였다(2026-12-03)
+    () =>
+      new Set<SectionKey>([
+        ...(cfg.preset === "custom" ? (["first"] as const) : []),
+        ...(cfg.dm.on && !yt ? (["dm"] as const) : []),
+        ...(isTriggerRelevant(cfg) && cfg.trig.mode === "keyword" && cfg.trig.keywords.length === 0 ? (["trig"] as const) : []),
+      ]),
   );
   const [errors, setErrors] = useState<ConfigErrors>({});
   // 모달이 떠 있는 동안 토스트는 모달 뒤에 가려져서, 창 안 알림은 아래 줄에 보여 준다

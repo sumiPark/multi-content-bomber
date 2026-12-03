@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { Plus } from "lucide-react";
 import { addBenchmarkAction, removeBenchmarkAction } from "@/app/(dashboard)/analytics/benchmark-actions";
+import { AutoRefresh } from "@/components/ui/auto-refresh";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -26,7 +27,7 @@ export function AddBenchmarkForm({ socialAccountId }: { socialAccountId: string 
       if (r.ok) {
         setUsername("");
         setReason("");
-        setMessage({ ok: true, text: "추가했어요. 1~2분 뒤 새로고침하면 숫자가 보여요. 개인 계정은 조회되지 않아요." });
+        setMessage({ ok: true, text: "추가했어요. 1~2분 뒤 숫자가 화면에 자동으로 표시돼요. 개인 계정은 조회되지 않아요." });
       } else {
         setMessage({ ok: false, text: r.error });
       }
@@ -41,6 +42,8 @@ export function AddBenchmarkForm({ socialAccountId }: { socialAccountId: string 
       }}
     >
       <p className="text-sm font-semibold">비교 계정 추가</p>
+      {/* 추가한 뒤 3분 동안 저절로 새로 고쳐 숫자가 뜨게 한다(2026-12-03) */}
+      <AutoRefresh active={message?.ok === true} stopAfterSeconds={180} />
       <div className="grid gap-3 lg:grid-cols-[minmax(0,260px)_auto_minmax(0,1fr)_auto] lg:items-end">
         <div className="space-y-1.5">
           <Label htmlFor={`bm-user-${socialAccountId}`}>인스타 아이디 또는 프로필 주소</Label>

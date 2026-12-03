@@ -73,7 +73,8 @@ export function parseDraftState(raw: unknown): WizardDraftState | null {
   if (!isRecord(raw)) return null;
   const step = typeof raw.step === "number" ? Math.round(raw.step) : 3;
   return {
-    step: Math.min(5, Math.max(3, step)),
+    // 마법사가 4단계가 됐다(미리 보기 + 올릴 시각을 합침, 2026-12-03). 예전 5단계 저장분은 마지막 단계로
+    step: Math.min(4, Math.max(3, step)),
     accountIds: strArray(raw.accountIds),
     captionMode: raw.captionMode === "manual" ? "manual" : "ai",
     presetId: typeof raw.presetId === "string" ? raw.presetId : "",

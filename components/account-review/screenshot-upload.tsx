@@ -117,7 +117,7 @@ export function ScreenshotUpload({ accountId, current }: { accountId: string; cu
       if (r.ok) {
         setPhase("idle");
         setNotes([]);
-        setMessage({ ok: true, text: "저장했어요. 1~2분 뒤 새로고침하면 새 점수가 보여요." });
+        setMessage({ ok: true, text: "저장했어요. 채점이 끝나면 새 점수가 화면에 자동으로 표시돼요." });
       } else {
         setMessage({ ok: false, text: r.error });
       }

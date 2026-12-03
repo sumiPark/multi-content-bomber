@@ -51,7 +51,7 @@ multi-content-bomber/
 │       ├── accounts/page.tsx           # 계정 연동 (OAuth + 그룹)
 │       ├── presets/{page,actions}.tsx  # AI 프리셋 (캡션 템플릿)
 │       ├── contents/page.tsx           # 보관함
-│       ├── upload/page.tsx             # 콘텐츠 생성 (5-step 마법사 진입)
+│       ├── upload/page.tsx             # 콘텐츠 생성 (4-step 마법사 진입)
 │       ├── postings/page.tsx           # 배포 관리
 │       ├── analytics/page.tsx          # 분석 (Phase 1 골격)
 │       ├── auto-reply/page.tsx         # DM 자동 응답 (coming soon)
@@ -76,7 +76,7 @@ multi-content-bomber/
 │   └── upload/
 │       ├── image-dropzone.tsx          # framer-motion Reorder
 │       └── wizard/
-│           ├── upload-wizard.tsx       # 5-step 오케스트레이터
+│           ├── upload-wizard.tsx       # 4-step 오케스트레이터 (미리 보기 + 올릴 시각은 마지막 단계 하나)
 │           └── step-indicator.tsx
 │
 ├── lib/

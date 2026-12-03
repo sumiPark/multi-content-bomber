@@ -4,7 +4,11 @@ import { cn } from "@/lib/utils";
 interface StepIndicatorProps {
   current: number;
   steps: { key: number; label: string }[];
-  /** 끝낸 단계를 눌러 되돌아갈 때. 앞 단계로 건너뛰는 건 막는다(업로드 · 캡션 저장을 거쳐야 해서). */
+  /**
+   * 한 번이라도 들어간 가장 뒤 단계. 거기까지는 앞으로도 건너뛸 수 있다(2026-12-03) —
+   * 사이 단계를 넘길 때 하는 일(업로드 · 캡션 저장)은 onJump 쪽에서 거친다.
+   */
+  furthest?: number;
   onJump?: (step: number) => void;
   /** 업로드 · 생성 · 등록 중에는 이동을 막는다. */
   disabled?: boolean;
@@ -14,6 +18,7 @@ interface StepIndicatorProps {
 export function StepIndicator({
   current,
   steps,
+  furthest = current,
   onJump,
   disabled,
 }: StepIndicatorProps) {
@@ -21,8 +26,13 @@ export function StepIndicator({
     <nav aria-label="단계" className="min-w-0 lg:sticky lg:top-[76px]">
       <ol className="flex gap-1 overflow-x-auto lg:flex-col">
         {steps.map((s) => {
+          // 지금 단계 뒤라도 들어갔던 단계면 끝낸 단계처럼 보이고 누를 수 있다
           const status =
-            current > s.key ? "done" : current === s.key ? "active" : "pending";
+            s.key === current
+              ? "active"
+              : s.key < current || s.key <= furthest
+                ? "done"
+                : "pending";
           const clickable = status === "done" && !!onJump && !disabled;
           return (
             <li key={s.key} className="shrink-0">
