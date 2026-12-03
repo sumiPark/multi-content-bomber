@@ -523,21 +523,26 @@ export function UploadWizard({
 
   // 상품 · 댓글에서 마저 정할 칸 — 키워드 등이 빈 자동화, 시각을 안 고른 "시각 정하기" 카드 공개
   const unfinishedAuto = automationTemplates ? unfinishedAutomations(automations, selectedAccounts) : [];
-  const moaRevealMissing =
+  const moaRevealAt =
     !!moaPages &&
     moaLink.products.length > 0 &&
     moaLink.reveal === "AT" &&
-    !moaLink.revealAt &&
     moaTargetAccounts(moaLink, selectedAccounts, moaPages).length > 0;
-  const linkStepBlocked = unfinishedAuto.length > 0 || moaRevealMissing;
+  const moaRevealMissing = moaRevealAt && !moaLink.revealAt;
+  // 지난 공개 시각(이어서 하기로 연 예전 값 등)이면 게시 전에 카드가 바로 공개된다 — 다시 고르게 한다(2026-12-03)
+  const nowMs = useNowMinute();
+  const moaRevealPast = moaRevealAt && isPastLocal(moaLink.revealAt, nowMs);
+  const linkStepBlocked = unfinishedAuto.length > 0 || moaRevealMissing || moaRevealPast;
 
   // 상품 · 댓글 단계가 없는 경우(권한 없음 · 시리즈 없음) 그 단계에 있지 않게 한다(임시 저장분을 이어서 열 때).
   // 렌더 중에 바로 고친다 — 다음 렌더에서는 조건이 풀려 다시 돌지 않는다.
   if (step === LINK_STEP && !hasLinkStep) moveTo(LAST_STEP);
 
-  // 마지막 단계에서 올리기를 누를 수 있는지 — 캡션 · 계정이 있고 미디어 규격에 맞을 때
+  // 마지막 단계에서 올리기를 누를 수 있는지 — 캡션 · 계정이 있고 미디어 규격에 맞고 필수 캡션 칸이 찼을 때
+  const missingCaptions = missingCaptionFields(captions, selectedPlatforms);
   const canComplete =
     !!captions &&
+    missingCaptions.length === 0 &&
     selectedAccountIds.length > 0 &&
     (validation?.ok ?? false);
 
@@ -660,10 +665,13 @@ export function UploadWizard({
       } else if (!(await syncAdjustedCaptions())) {
         return;
       }
-      const stopAtCaption = captionsReset || !captions || platformAddedRef.current;
+      const stopAtCaption =
+        captionsReset || !captions || platformAddedRef.current || missingCaptionFields(captions, selectedPlatforms).length > 0;
       if (stopAtCaption || target <= 3) {
         platformAddedRef.current = false;
         moveTo(3);
+      } else if (target === LAST_STEP && hasLinkStep && linkStepBlocked) {
+        moveTo(LINK_STEP); // 마저 정할 칸이 있으면 상품 · 댓글에서 멈춘다(3단계에서 건너뛸 때와 같게)
       } else {
         moveTo(target);
       }
@@ -898,6 +906,12 @@ export function UploadWizard({
       const ok = await captionRef.current.commit();
       if (!ok) return; // 저장 실패 시 CaptionResult가 에러를 표시하므로 멈춘다.
     }
+    // 비어 있으면 발행이 실패하는 칸(유튜브 제목 · 스레드 글)이 있으면 넘어가지 않는다 — 부모 상태는 아직 안 바뀌었으니 편집기에서 읽는다
+    const missing = missingCaptionFields(captionRef.current?.draft() ?? captions, selectedPlatforms);
+    if (missing.length) {
+      setError(`${missing.join(" · ")}을 써 주세요. 비어 있으면 올리지 못해요.`);
+      return;
+    }
     if (target === LAST_STEP && hasLinkStep && linkStepBlocked) {
       moveTo(LINK_STEP); // 마저 정할 칸이 있으면 상품 · 댓글에서 멈춘다
       return;
@@ -982,6 +996,12 @@ export function UploadWizard({
       setError("모아링크 카드 공개 시각을 골라 주세요.");
       return;
     }
+    if (moaTargets.length > 0 && moaLink.reveal === "AT" && Date.parse(moaLink.revealAt) < Date.now()) {
+      completingRef.current = false;
+      setCompleting(false);
+      setError("모아링크 카드 공개 시각이 이미 지났어요. 상품 · 댓글 단계에서 다시 골라 주세요.");
+      return;
+    }
     if (unfinishedAuto.length > 0) {
       completingRef.current = false;
       setCompleting(false);
@@ -1033,16 +1053,25 @@ export function UploadWizard({
       setError(result.error);
       return;
     }
+    // 결과 알림(DESIGN.md 1장 — 결과는 과거형 토스트). 예전엔 모아링크를 안 쓰면 아무 알림 없이 배포 관리로 넘어갔다(2026-12-03)
+    toast(
+      scheduledFor
+        ? `${selectedAccountIds.length}개 계정에 ${formatLocalInput(scheduledAt)} 예약했어요.`
+        : `${selectedAccountIds.length}개 계정에 올리기를 시작했어요.`,
+    );
     // 등록은 됐지만 알릴 것(자동화를 못 켬 · 즉시 실행 트리거 실패 등)
     if (result.note) toast(result.note, "risk");
     if (moaTargets.length > 0) {
       const moa = moaEarly ?? (await linkMoa());
+      // 공개하지 않은 페이지의 카드는 아무도 볼 수 없어 "공개했어요"로 알리지 않는다
+      const hidden = moaPages ? hiddenMoaPages(moaTargets, moaPages) : 0;
+      const hiddenNote = hidden > 0 ? ` 공개하지 않은 페이지 ${hidden}곳은 페이지를 공개해야 보여요.` : "";
       if (!moa.ok) toast(`게시는 등록했어요. 모아링크 연결은 하지 못했어요: ${moa.error}`, "risk");
       else
         toast(
-          moa.applied > 0
-            ? `모아링크 ${moa.pages}곳에 상품 카드를 공개했어요.`
-            : `모아링크 ${moa.pages}곳에 상품 카드를 준비했어요. ${moaLink.reveal === "AT" ? "정한 시각에" : "게시되면"} 공개해요.`,
+          (moa.applied > 0
+            ? `모아링크 ${moa.pages}곳에 상품 카드를 ${hidden > 0 ? "올렸어요" : "공개했어요"}.`
+            : `모아링크 ${moa.pages}곳에 상품 카드를 준비했어요. ${moaLink.reveal === "AT" ? "정한 시각에" : "게시되면"} 보여요.`) + hiddenNote,
         );
     }
     // 성공 시엔 잠금을 풀지 않는다. router.push는 즉시 화면이 바뀌지 않아서,
@@ -1124,7 +1153,7 @@ export function UploadWizard({
           <Info className="mt-0.5 size-4 shrink-0 text-primary" />
           <p>
             임시 저장한 콘텐츠를 이어서 하고 있어요. 고른 계정 · 캡션 · 상품 · 댓글 설정 · 시각이 그대로예요.
-            {droppedOnResume && " 그 사이 연결이 끊긴 계정은 뺐어요."}
+            {droppedOnResume && " 그 사이 연결이 끊긴 계정은 제외했어요."}
           </p>
         </div>
       )}
@@ -1282,11 +1311,12 @@ export function UploadWizard({
                           error: err instanceof Error ? err.message : String(err),
                         }));
                         if (r.ok) setMoaPages(r.pages);
-                        else toast(`모아링크 페이지를 다시 읽지 못했어요: ${r.error}`, "risk");
+                        else toast(`모아링크 페이지를 다시 조회하지 못했어요: ${r.error}`, "risk");
                       }
                     : undefined
                 }
                 previewUrl={mediaType === "TEXT" ? null : (thumbnailUrls[0] ?? null)}
+                revealPast={moaRevealPast}
               />
             </StepBody>
             <StepFooter>
@@ -1299,7 +1329,11 @@ export function UploadWizard({
               <div className="flex flex-wrap items-center gap-3">
                 {linkStepBlocked && (
                   <span className="text-xs text-warn">
-                    {unfinishedAuto.length > 0 ? "설정이 남은 계정이 있어요" : "카드 공개 시각을 골라 주세요"}
+                    {unfinishedAuto.length > 0
+                      ? "설정이 남은 계정이 있어요"
+                      : moaRevealPast
+                        ? "카드 공개 시각이 지났어요"
+                        : "카드 공개 시각을 골라 주세요"}
                   </span>
                 )}
                 <Button onClick={() => moveTo(LAST_STEP)} disabled={linkStepBlocked}>
@@ -1323,6 +1357,7 @@ export function UploadWizard({
                 thumbnailUrl={thumbnailUrls[0] ?? null}
                 onJump={moveTo}
                 canComplete={canComplete}
+                missingCaptions={missingCaptions}
               />
             }
             canComplete={canComplete}
@@ -1346,6 +1381,7 @@ export function UploadWizard({
                     moaPages && moaLink.products.length > 0
                       ? {
                           pages: moaTargetAccounts(moaLink, selectedAccounts, moaPages).length,
+                          hidden: hiddenMoaPages(moaTargetAccounts(moaLink, selectedAccounts, moaPages), moaPages),
                           reveal: moaLink.reveal,
                           revealAt: moaLink.revealAt,
                         }
@@ -1387,7 +1423,12 @@ export function UploadWizard({
               ? null
               : {
                   products: moaLink.products.length,
-                  pages: moaTargetAccounts(moaLink, selectedAccounts, moaPages).map((a) => a.display_name ?? "(이름 없음)"),
+                  pages: moaTargetAccounts(moaLink, selectedAccounts, moaPages).map(
+                    (a) =>
+                      `${a.display_name ?? "(이름 없음)"}${
+                        moaPages[a.id]?.status === "PAUSED" ? "(일시 중지)" : moaPages[a.id]?.status === "DRAFT" ? "(비공개)" : ""
+                      }`,
+                  ),
                   reveal: moaLink.reveal,
                   revealAt: moaLink.revealAt,
                 }
@@ -1497,10 +1538,23 @@ function fitCaptionsToPlatforms(
   return { captions: next, removed, added, changed };
 }
 
+// 글을 실제로 적은 플랫폼 수 — 직접 쓰기 빈 캡션은 칸만 있고 비어 있어 칸 수로 세면 "썼어요"로 잘못 보였다(2026-12-03)
 function captionPlatformCount(captions: Captions | null): number {
   if (!captions) return 0;
-  return [captions.youtube, captions.instagram, captions.tiktok, captions.threads].filter(Boolean)
-    .length;
+  return [
+    captions.youtube?.title.trim() || captions.youtube?.description.trim(),
+    captions.instagram?.caption.trim(),
+    captions.tiktok?.caption.trim(),
+    captions.threads?.caption.trim(),
+  ].filter(Boolean).length;
+}
+
+// 비어 있으면 발행이 실패하는 칸 — 유튜브 제목(필수) · 스레드 글(글이 본문). 인스타 · 틱톡은 캡션 없이도 올라간다.
+function missingCaptionFields(captions: Captions | null, platforms: Platform[]): string[] {
+  const out: string[] = [];
+  if (platforms.includes("YOUTUBE") && !captions?.youtube?.title.trim()) out.push("유튜브 제목");
+  if (platforms.includes("THREADS") && !captions?.threads?.caption.trim()) out.push("스레드 글");
+  return out;
 }
 
 function WizardSummary({
@@ -1590,7 +1644,7 @@ function WizardSummary({
     {
       label: "캡션",
       value: captions ? (
-        `${captionMode === "ai" ? "AI가 썼어요" : "직접 써요"} · 플랫폼 ${captionPlatforms}개`
+        `${captionMode === "ai" ? "AI가 썼어요" : "직접 써요"} · ${captionPlatforms > 0 ? `플랫폼 ${captionPlatforms}개` : "아직 비어 있어요"}`
       ) : (
         <span className="text-faint">아직 안 썼어요</span>
       ),
@@ -2543,7 +2597,10 @@ function ReviewSection({
   thumbnailUrl,
   onJump,
   canComplete,
+  missingCaptions,
 }: {
+  /** 비어 있으면 올리지 못하는 캡션 칸 */
+  missingCaptions: string[];
   selectedAccounts: {
     id: string;
     platform: Platform;
@@ -2581,11 +2638,18 @@ function ReviewSection({
             미디어 규격 맞아요
           </Badge>
         )}
-        {captions ? (
+        {captions && missingCaptions.length > 0 ? (
+          <Badge variant="destructive">
+            <OctagonAlert />
+            {missingCaptions.join(" · ")}이 비어 있어요
+          </Badge>
+        ) : captions && captionCount > 0 ? (
           <Badge variant="ok">
             <CircleCheck />
             캡션 {captionCount}개 플랫폼 썼어요
           </Badge>
+        ) : captions ? (
+          <Badge variant="secondary">캡션 없이 올려요</Badge>
         ) : (
           <Badge variant="destructive">
             <OctagonAlert />
@@ -2739,6 +2803,11 @@ function PreviewCard({
 // 마지막 단계 — 미리 보기 + 올릴 시각 + 완료하면
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** 카드를 올릴 페이지 중 공개하지 않은(비공개 · 일시 중지) 페이지 수 */
+function hiddenMoaPages(targets: { id: string }[], pages: Record<string, MoaWizardPage>): number {
+  return targets.filter((a) => pages[a.id]?.status !== "PUBLISHED").length;
+}
+
 function accountLabel(a: { platform: Platform; display_name: string | null }): string {
   const n = (a.display_name ?? "이름 없음").replace(/^@/, "");
   return a.platform === "INSTAGRAM" || a.platform === "THREADS" ? `@${n}` : `${PLATFORM_LABEL[a.platform]} ${n}`;
@@ -2756,8 +2825,8 @@ function AfterComplete({
 }: {
   scheduleMode: ScheduleMode;
   scheduledAt: string;
-  /** 모아링크에 올릴 상품이 없으면 null */
-  moa: { pages: number; reveal: "POSTED" | "NOW" | "AT"; revealAt: string } | null;
+  /** 모아링크에 올릴 상품이 없으면 null. hidden = 그중 공개하지 않은(비공개 · 일시 중지) 페이지 수 */
+  moa: { pages: number; hidden: number; reveal: "POSTED" | "NOW" | "AT"; revealAt: string } | null;
   /** 자동화를 켠 계정 */
   automations: string[];
   series: { account: string; name: string; no: number; reply: boolean }[];
@@ -2769,7 +2838,9 @@ function AfterComplete({
   if (moa && moa.pages > 0) {
     const at =
       moa.reveal === "NOW" ? "지금 바로" : moa.reveal === "AT" ? (moa.revealAt ? formatLocalInput(moa.revealAt) : "정한 시각에") : "게시되면";
-    lines.push(`${at} 모아링크 ${moa.pages}곳에 카드 공개`);
+    // 공개하지 않은 페이지의 카드는 아무도 볼 수 없다 — "공개"로 세지 않고 따로 알린다(2026-12-03)
+    if (moa.pages > moa.hidden) lines.push(`${at} 모아링크 ${moa.pages - moa.hidden}곳에 카드 공개`);
+    if (moa.hidden > 0) lines.push(`공개하지 않은 모아링크 ${moa.hidden}곳에 카드 추가 · 페이지를 공개해야 보여요`);
   }
   if (automations.length > 0) lines.push(`게시되면 댓글 자동화 시작 · ${automations.join(", ")}`);
   for (const s of series) lines.push(`${s.account} ${s.name} ${s.no}화로 기록${s.reply ? ` · ${s.no - 1}화 댓글에 답글` : ""}`);
@@ -2812,15 +2883,21 @@ function dayAt(dayOffset: 0 | 1, hour: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(hour)}:00`;
 }
 
-// 지금 시각(하루 중 몇 분째) — 오늘 버튼을 고르는 데만 쓴다. 서버 · 첫 화면 그리기에선 null이라 오늘 버튼은
-// 브라우저에서 그린 뒤에 나온다(시간대 · 하이드레이션 차이 없음).
+// 지금 시각(분 단위로 자른 ms) — 오늘 버튼 고르기 · 지난 시각 확인에 쓴다. 서버 · 첫 화면 그리기에선 null이라
+// 브라우저에서 그린 뒤에 계산된다(시간대 · 하이드레이션 차이 없음). 같은 분 안에서는 같은 값이라 다시 그리지 않는다.
 function subscribeMinute(onChange: () => void) {
   const t = setInterval(onChange, 30_000);
   return () => clearInterval(t);
 }
-function minuteOfDay(): number {
-  const d = new Date();
-  return d.getHours() * 60 + d.getMinutes();
+function minuteNowMs(): number {
+  return Math.floor(Date.now() / 60_000) * 60_000;
+}
+function useNowMinute(): number | null {
+  return useSyncExternalStore(subscribeMinute, minuteNowMs, () => null);
+}
+/** datetime-local 값이 지금(분 단위)보다 앞인지 — 지금 시각을 아직 모르면 false */
+function isPastLocal(v: string, nowMs: number | null): boolean {
+  return !!v && nowMs !== null && Date.parse(v) < nowMs;
 }
 
 function Step5Schedule({
@@ -2861,15 +2938,16 @@ function Step5Schedule({
 }) {
   // 누른 빠른 시각("오늘 18" · "내일 8") — 날짜를 직접 바꾸면 해제한다. (값 비교에 현재 시각이 필요 없게 따로 기억)
   const [quickKey, setQuickKey] = useState<string | null>(null);
-  const nowMinute = useSyncExternalStore(subscribeMinute, minuteOfDay, () => null);
+  const nowMs = useNowMinute();
+  const nowMinute = nowMs === null ? null : new Date(nowMs).getHours() * 60 + new Date(nowMs).getMinutes();
   const quickTimes = [
     ...(nowMinute === null
       ? []
       : QUICK_TIMES.filter((h) => h * 60 - nowMinute > QUICK_TODAY_MARGIN_MIN).map((h) => ({ day: 0 as const, h, label: "오늘" }))),
     ...QUICK_TIMES.map((h) => ({ day: 1 as const, h, label: "내일" })),
   ];
-  // 고른 시각이 이미 지났는지 — 고를 때(이벤트) 계산해 둔다
-  const [pastPicked, setPastPicked] = useState(false);
+  // 고른 시각이 이미 지났는지 — 그릴 때마다 지금과 비교한다(이어서 하기로 연 예전 예약 시각도 바로 알린다, 2026-12-03)
+  const pastPicked = isPastLocal(scheduledAt, nowMs);
   // 예약을 골랐는데 시각이 비어 있으면 완료를 막는다 — 비어 있으면 바로 올라가 버린다.
   const missingTime = scheduleMode === "scheduled" && !scheduledAt;
   return (
@@ -2910,7 +2988,6 @@ function Step5Schedule({
                       disabled={completing}
                       onClick={() => {
                         setQuickKey(key);
-                        setPastPicked(false);
                         onChangeScheduledAt(dayAt(day, h));
                       }}
                       className={cn(
@@ -2933,7 +3010,6 @@ function Step5Schedule({
                 value={scheduledAt}
                 onChange={(e) => {
                   setQuickKey(null);
-                  setPastPicked(!!e.target.value && Date.parse(e.target.value) < Date.now());
                   onChangeScheduledAt(e.target.value);
                 }}
                 disabled={completing}

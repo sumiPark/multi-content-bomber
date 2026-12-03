@@ -4,7 +4,8 @@ export const STOCK_LABEL: Record<string, string> = {
   available: "판매 중",
   temporarily_out: "일시 품절",
   discontinued: "판매 중지",
-  unavailable: "노출 안 됨",
+  // 판매 종료 · 삭제 · 구매 제한 · 꺼진 카테고리 — 목록 노출 여부는 보지 않는다(2026-12-03)
+  unavailable: "판매 안 함",
 };
 
 export const ANALYSIS_LABEL: Record<string, string> = {

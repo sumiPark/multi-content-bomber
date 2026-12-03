@@ -29,6 +29,7 @@ import {
   syncButtonLinks,
   type AutomationRow,
 } from "@/lib/post-automations/server";
+import { syncStockNow } from "@/lib/post-automations/stock-check";
 import { fetchProduct, type ShopProduct } from "@/lib/products/shop-api";
 import { SHOP_CODES, type ShopCode } from "@/lib/products/shops";
 import { createClient } from "@/lib/supabase/server";
@@ -292,23 +293,35 @@ export async function findAutomationProductByShop(
     .in("shop_product_id", [...new Set(list.map((i) => i.productId))]);
   if (error) return { ok: false, error: error.message };
   const rows = (data ?? []).filter((p) => list.some((i) => i.shop === p.shop_code && i.productId === p.shop_product_id));
-  // 몰 주소로 찾아 고른 상품이 상품 목록에 없으면(수집 카테고리 밖 · 목록에 한 번도 안 보인 링크 전용 상품) 몰에서 읽어 넣는다.
-  // 그래야 자동화 상품으로 고를 수 있다. 판매 상태는 매일 수집이 몰에서 다시 읽어 맞춘다(목록 노출은 보지 않음, 2026-12-03).
+  // 몰 주소로 찾아 고른 상품이 상품 목록에 없으면(수집 카테고리 밖 · 목록에 한 번도 안 보인 링크 전용 상품) 몰에서 조회해 넣는다.
+  // 그래야 자동화 상품으로 고를 수 있다. 판매 상태는 매일 수집이 몰에서 다시 조회해 맞춘다(목록 노출은 보지 않음, 2026-12-03).
   const missing = list.filter((i) => !rows.some((p) => p.shop_code === i.shop && p.shop_product_id === i.productId));
   if (missing.length) rows.push(...(await addMissingProducts(service, missing)));
+  // 고른 상품의 판매 상태를 지금 확인한다(10분 안 확인 결과는 재사용) — 저장된 값이 늦어 판매 중인 상품이 "품절"로 막히지 않게
+  const fresh = await syncStockNow(
+    service,
+    rows.map((r) => ({ id: r.id, shop: r.shop_code, shopProductId: r.shop_product_id, stock: r.stock_status })),
+  );
+  for (const r of rows) r.stock_status = fresh.get(r.id) ?? r.stock_status;
   // 모아링크 칸에 고른 순서대로
   const order = (p: { shop_code: string; shop_product_id: number }) => list.findIndex((i) => i.shop === p.shop_code && i.productId === p.shop_product_id);
   return { ok: true, products: rows.sort((a, b) => order(a) - order(b)).map(toOption) };
 }
 
 // 상품 목록에 없는 몰 상품을 넣는다 — 수집(worker/collect-products.ts)과 같은 모양. 사람이 끈 카테고리의 상품은
-// 콘텐츠 후보에 나오지 않게 excluded로 넣는다(자동화 상품으로는 쓸 수 있다). 몰에서 못 읽은 상품은 빠진다.
+// 콘텐츠 후보에 나오지 않게 excluded로 넣는다(자동화 상품으로는 쓸 수 있고, 매일 수집이 판매 상태를 몰에서 다시 조회한다).
+// 몰에서 조회하지 못한 상품은 빠지고(화면이 "댓글 · DM에는 쓸 수 없어요"로 알린다) 이유는 서버 로그에 남긴다.
 async function addMissingProducts(service: Service, items: Array<{ shop: string; productId: number }>) {
   const fetched = (
     await Promise.all(
       items
         .filter((i): i is { shop: ShopCode; productId: number } => (SHOP_CODES as string[]).includes(i.shop))
-        .map((i) => fetchProduct(i.shop, i.productId).catch(() => null)),
+        .map((i) =>
+          fetchProduct(i.shop, i.productId).catch((err: unknown) => {
+            console.error(`[post-automations] 상품 ${i.shop}:${i.productId} 조회 실패:`, err instanceof Error ? err.message : err);
+            return null;
+          }),
+        ),
     )
   ).filter((p): p is ShopProduct => !!p);
   if (!fetched.length) return [];
@@ -354,7 +367,10 @@ async function addMissingProducts(service: Service, items: Array<{ shop: string;
     };
   });
   // 그 사이 수집이 먼저 넣었으면 그 행을 그대로 둔다
-  await service.from("products").upsert(insertRows, { onConflict: "shop_code,shop_product_id", ignoreDuplicates: true });
+  const { error: upsertError } = await service
+    .from("products")
+    .upsert(insertRows, { onConflict: "shop_code,shop_product_id", ignoreDuplicates: true });
+  if (upsertError) console.error("[post-automations] 상품 추가 실패:", upsertError.message);
   const { data } = await service
     .from("products")
     .select(PRODUCT_COLS)

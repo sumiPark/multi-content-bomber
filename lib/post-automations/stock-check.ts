@@ -53,7 +53,14 @@ interface StatusRow {
   landing: string | null;
   lastOkAt: number;
   checkedAt: number;
+  failCount: number;
 }
+
+/** 계속 실패하는 상품은 묶음 확인에서 잠시 뺀다 — 3번 연속 실패면 6시간 뒤에 다시 */
+const FAILING_COUNT = 3;
+const FAILING_RETRY_MS = 6 * 60 * 60_000;
+const isFailing = (s: StatusRow | undefined, now: number) =>
+  !!s && s.failCount >= FAILING_COUNT && now - s.checkedAt < FAILING_RETRY_MS;
 
 async function readStatuses(service: Service, refs: ProductRef[]): Promise<Map<string, StatusRow>> {
   const out = new Map<string, StatusRow>();
@@ -61,7 +68,7 @@ async function readStatuses(service: Service, refs: ProductRef[]): Promise<Map<s
     for (const ids of chunks(refs.filter((r) => r.shop === shop).map((r) => r.id))) {
       const { data } = await service
         .from("moa_product_status")
-        .select("shop_product_id, landing_status, last_ok_at, checked_at")
+        .select("shop_product_id, landing_status, last_ok_at, checked_at, fail_count")
         .eq("shop_code", shop)
         .in("shop_product_id", ids);
       for (const s of data ?? []) {
@@ -69,6 +76,7 @@ async function readStatuses(service: Service, refs: ProductRef[]): Promise<Map<s
           landing: s.landing_status,
           lastOkAt: s.last_ok_at ? Date.parse(s.last_ok_at) : 0,
           checkedAt: s.checked_at ? Date.parse(s.checked_at) : 0,
+          failCount: s.fail_count ?? 0,
         });
       }
     }
@@ -79,7 +87,10 @@ async function readStatuses(service: Service, refs: ProductRef[]): Promise<Map<s
 const isFresh = (s: StatusRow | undefined, now = Date.now()): s is StatusRow & { landing: string } =>
   !!s && !!s.landing && now - s.lastOkAt < FRESH_MS;
 
-/** 몰에 묻는다. 시간 안에 못 끝나거나 하나라도 실패하면 이 실행에선 더 묻지 않는다. */
+/**
+ * 몰에 묻는다. 시간 안에 못 끝나거나 모두 실패하면 이 실행에선 더 묻지 않는다.
+ * 일부만 실패하면(그 상품만의 문제) 계속 묻는다 — 상품 하나 때문에 회차 전체의 확인이 꺼지지 않게(2026-12-03).
+ */
 async function askMall(service: Service, checker: StockChecker, refs: ProductRef[], timeoutMs: number): Promise<void> {
   if (checker.mallDown || refs.length === 0) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -88,7 +99,7 @@ async function askMall(service: Service, checker: StockChecker, refs: ProductRef
   });
   try {
     const r = await Promise.race([refreshProductStatuses(service, refs, Date.now() + timeoutMs), timedOut]);
-    if (r === "timeout" || r.failed > 0) checker.mallDown = true;
+    if (r === "timeout" || (r.checked === 0 && r.failed > 0)) checker.mallDown = true;
   } catch {
     checker.mallDown = true;
   } finally {
@@ -129,6 +140,41 @@ export async function isSoldOutNow(
 }
 
 /**
+ * 고른 상품들의 판매 상태를 지금 확인해 상품에 저장한다(10분 안 확인 결과는 재사용). 콘텐츠 생성에서 상품을 고를 때 쓴다 —
+ * 저장된 판매 상태가 늦어(예전 기준 · 매일 수집 지연) 판매 중인 상품이 "품절"로 막히지 않게(2026-12-03).
+ * 돌려주는 값: 상품 id → 판매 상태. 확인하지 못한 상품은 들어 있지 않다(저장된 값을 그대로 쓴다).
+ */
+export async function syncStockNow(
+  service: Service,
+  items: { id: string; shop: string; shopProductId: number; stock: string }[],
+  checker: StockChecker = newStockChecker(),
+): Promise<Map<string, StockStatus>> {
+  const out = new Map<string, StockStatus>();
+  const list = items.filter((i): i is typeof i & { shop: ShopCode } => isShopCode(i.shop));
+  if (!list.length) return out;
+  const refs = list.map((i) => ({ shop: i.shop, id: i.shopProductId }));
+  try {
+    let statuses = await readStatuses(service, refs);
+    const now = Date.now();
+    const due = refs.filter((r) => !isFresh(statuses.get(keyOf(r.shop, r.id)), now));
+    if (due.length) {
+      await askMall(service, checker, due, BATCH_TIMEOUT_MS);
+      statuses = await readStatuses(service, refs);
+    }
+    for (const i of list) {
+      const s = statuses.get(keyOf(i.shop, i.shopProductId));
+      if (!isFresh(s)) continue;
+      const stock = stockFromLanding(s.landing);
+      if (stock !== i.stock) await saveStock(service, i.id, stock);
+      out.set(i.id, stock);
+    }
+  } catch {
+    // 확인하지 못하면 저장된 값을 그대로 쓴다
+  }
+  return out;
+}
+
+/**
  * 품절로 멈춘 자동화의 상품을 다시 확인한다 — 오래전에 확인한 것부터 최대 20개. 다시 판매 중이면 상품 판매 상태를 바꾸고,
  * 바로 뒤의 resumeRestockedAutomations가 자동화를 다시 켠다. 모아링크 점검이 이미 10분 안에 확인한 상품은 몰에 묻지 않고 그 결과를 쓴다.
  */
@@ -140,7 +186,7 @@ export async function recheckSoldOutPaused(service: Service, checker: StockCheck
     .eq("paused_reason", "SOLDOUT")
     .is("deleted_at", null)
     .not("product_id", "is", null)
-    .limit(2000);
+    .limit(1000); // PostgREST가 한 번에 주는 최대 줄 수
   const now = Date.now();
   const productIds = [
     ...new Set((paused ?? []).filter((a) => !a.ends_at || Date.parse(a.ends_at) > now).map((a) => a.product_id as string)),
@@ -158,7 +204,10 @@ export async function recheckSoldOutPaused(service: Service, checker: StockCheck
 
   let statuses = await readStatuses(service, products.map((p) => p.ref));
   const due = products
-    .filter((p) => !isFresh(statuses.get(keyOf(p.ref.shop, p.ref.id)), now))
+    .filter((p) => {
+      const s = statuses.get(keyOf(p.ref.shop, p.ref.id));
+      return !isFresh(s, now) && !isFailing(s, now);
+    })
     .sort((a, b) => (statuses.get(keyOf(a.ref.shop, a.ref.id))?.checkedAt ?? 0) - (statuses.get(keyOf(b.ref.shop, b.ref.id))?.checkedAt ?? 0))
     .slice(0, PAUSED_BATCH);
   if (due.length) {

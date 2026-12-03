@@ -305,11 +305,11 @@ async function collectShop(service: Service | null, shop: ShopCode, args: Args):
   //    바로 내리지 않고 몰에서 하나씩 다시 읽는다. 사람이 끈 카테고리 상품과 몰에 없는 상품만 unavailable.
   //    (예전엔 안 보이면 모두 unavailable — 링크 전용 상품의 댓글 · DM 자동화가 품절로 멈췄다)
   if (listComplete && !args.limit) {
-    const unseen: { id: string; shop_product_id: number; category_id: number | null; stock_status: string; price: number | null }[] = [];
+    const unseen: { id: string; shop_product_id: number; category_id: number | null; stock_status: string; price: number | null; excluded: boolean }[] = [];
     for (let from = 0; ; from += 1000) {
       const { data, error } = await service
         .from("products")
-        .select("id, shop_product_id, category_id, stock_status, price")
+        .select("id, shop_product_id, category_id, stock_status, price, excluded")
         .eq("shop_code", shop)
         .lt("last_seen_at", runStartedAt)
         .range(from, from + 999);
@@ -323,7 +323,9 @@ async function collectShop(service: Service | null, shop: ShopCode, args: Args):
     summary.recheckedUnseen = unseen.length;
     await mapLimit(unseen, DETAIL_CONCURRENCY, async (p) => {
       let next: { stock_status: string; price?: number } | null = null;
-      if (p.category_id != null && categories.get(p.category_id)?.collect === false) {
+      // 꺼진 카테고리 상품은 콘텐츠 후보에서 빼려고 내린다. 단, 제외(excluded)된 상품은 이미 후보 밖이라 몰에서 판매 상태를 조회한다 —
+      // 콘텐츠 생성에서 직접 고른 꺼진 카테고리 상품(excluded로 들어옴)이 매일 "판매 안 함"으로 내려가 댓글 · DM이 막혔다(2026-12-03).
+      if (p.category_id != null && categories.get(p.category_id)?.collect === false && !p.excluded) {
         next = { stock_status: "unavailable" };
       } else {
         try {

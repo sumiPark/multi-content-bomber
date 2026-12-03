@@ -17,7 +17,7 @@ const STOCK_LABEL: Record<StockStatus, string> = {
   available: "판매 중",
   temporarily_out: "일시 품절",
   discontinued: "판매 중지",
-  unavailable: "노출 안 됨",
+  unavailable: "판매 안 함",
 };
 
 /**

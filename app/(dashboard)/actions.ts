@@ -912,6 +912,13 @@ export async function createPublishJobsAction(
       return { ok: false, error: "스레드 글이 비어 있어요. 3단계에서 스레드 글을 써 주세요." };
     }
   }
+  // 유튜브는 제목이 필수라 비어 있으면 발행이 늘 실패한다(2026-12-03 — 직접 쓰기 빈 캡션으로 넘어갈 수 있었다)
+  if (accounts.some((a) => a.platform === "YOUTUBE")) {
+    const saved = captionsSchema.safeParse(content.ai_captions);
+    if (!saved.success || !saved.data.youtube?.title.trim()) {
+      return { ok: false, error: "유튜브 제목이 비어 있어요. 3단계에서 유튜브 제목을 써 주세요." };
+    }
+  }
 
   // 중복 발행 가드 — 같은 콘텐츠에 대해 아직 처리가 안 끝난 job이 있는 계정은 제외한다.
   // (마법사 '완료'가 두 번 눌리면 5초 간격으로 같은 배치가 두 번 등록돼 릴스가 2개씩

@@ -1152,7 +1152,7 @@ const STOCK_LABEL: Record<string, string> = {
   available: "판매 중",
   temporarily_out: "일시 품절",
   discontinued: "판매 중지",
-  unavailable: "목록 비노출",
+  unavailable: "판매 안 함",
 };
 
 /** 콘텐츠 생성 "상품 · 댓글" 단계 — 새 탭에서 모아링크 페이지를 만든 뒤 "다시 확인"으로 목록만 다시 읽는다(마법사 상태는 그대로). */

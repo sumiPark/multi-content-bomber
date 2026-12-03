@@ -912,7 +912,7 @@ export async function recoverStuckSending(service: Service): Promise<number> {
 
 /** 품절로 멈춘 설정 중 상품이 다시 판매 중인 것을 다시 진행한다. */
 export async function resumeRestockedAutomations(service: Service): Promise<number> {
-  // 멈춘 설정을 모두 보고, 상품이 다시 판매 중인 것만 켠다. 예전엔 순서 없이 50개만 봐서, 품절이 계속인 50개에 가려
+  // 멈춘 설정(최대 1000개)을 보고, 상품이 다시 판매 중인 것만 켠다. 예전엔 순서 없이 50개만 봐서, 품절이 계속인 50개에 가려
   // 나머지는 재입고돼도 다시 켜지지 않을 수 있었다(2026-12-03).
   const { data: rows } = await service
     .from("post_automations")
@@ -921,7 +921,7 @@ export async function resumeRestockedAutomations(service: Service): Promise<numb
     .eq("paused_reason", "SOLDOUT")
     .is("deleted_at", null)
     .not("product_id", "is", null)
-    .limit(2000);
+    .limit(1000); // PostgREST가 한 번에 주는 최대 줄 수 — 품절 멈춤이 1000개를 넘으면 앞의 1000개만 본다(지금 규모에선 충분)
   const live = (rows ?? []).filter((r) => !r.ends_at || new Date(r.ends_at).getTime() > Date.now());
   if (!live.length) return 0;
   const ids = [...new Set(live.map((r) => r.product_id!))];

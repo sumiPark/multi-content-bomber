@@ -64,8 +64,11 @@ export function LinkStep({
   onChangeReply,
   onReloadMoaPages,
   previewUrl,
+  revealPast,
   disabled,
 }: {
+  /** 카드 공개 시각이 이미 지났는지(이어서 하기로 연 예전 값 등) */
+  revealPast?: boolean;
   /** 새 탭에서 모아링크 페이지를 만든 뒤 목록만 다시 읽는다 */
   onReloadMoaPages?: () => Promise<void>;
   /** 댓글 · DM 설정 창 미리 보기에 쓸 이 게시물 썸네일 */
@@ -94,6 +97,8 @@ export function LinkStep({
     config: AutomationConfig | null;
     product: ProductView | null;
     choices: ProductView[];
+    /** 스위치를 켰는데 채울 칸이 있어 연 창 */
+    turningOn?: boolean;
   } | null>(null);
   const setMoa = (patch: Partial<MoaLinkState>) => onChangeMoa({ ...moa, ...patch });
 
@@ -144,7 +149,7 @@ export function LinkStep({
     const errs = validateConfig(config, { platform, product: product ? { name: product.name, url: product.url, soldOut: product.soldOut } : null });
     // 키워드처럼 채울 칸이 있으면 설정 창에서 마저 정한다
     if (Object.keys(errs).length) {
-      setEditing({ account: a, config, product, choices });
+      setEditing({ account: a, config, product, choices, turningOn: true });
       return;
     }
     onChangeAutomations({ ...automations, [a.id]: { config, product, productAuto: true } });
@@ -215,7 +220,13 @@ export function LinkStep({
               <h3 className="text-sm font-semibold text-ink-2">
                 소개하는 상품 <span className="text-xs font-normal text-faint">선택</span>
               </h3>
-              <p className="text-xs text-muted-foreground">모아링크 카드 · DM 링크에 같이 써요</p>
+              <p className="text-xs text-muted-foreground">
+                {showMoa && showAuto
+                  ? "모아링크 카드로 올리고, 맨 위 상품은 DM 링크로 써요"
+                  : showAuto
+                    ? "맨 위 상품을 DM 링크로 써요"
+                    : "모아링크 카드로 올려요"}
+              </p>
             </div>
             {moa.products.length > 0 && (
               <Button variant="outline" size="sm" onClick={() => setPicking(true)} disabled={disabled || moa.products.length >= 10}>
@@ -242,11 +253,12 @@ export function LinkStep({
                     <div className="min-w-0 flex-1">
                       <p className="flex min-w-0 items-center gap-1.5">
                         <span className="truncate text-sm font-semibold">{p.name}</span>
-                        {i === 0 && moa.products.length > 1 && <Badge>대표</Badge>}
+                        {/* 맨 위 상품이 댓글 · DM 자동화의 상품(DM 링크)이 된다 — 1개일 때도 알린다(2026-12-03) */}
+                        {i === 0 && showAuto && <Badge>DM 링크</Badge>}
                       </p>
                       <p className="text-xs text-muted-foreground tabular-nums">{p.price != null ? `${p.price.toLocaleString("ko-KR")}원` : "가격 확인 전"}</p>
                       {showAuto && unusable.includes(keyOf(p)) && (
-                        <p className="text-xs text-warn">몰에서 상품 정보를 읽지 못해 댓글 · DM에는 쓸 수 없어요</p>
+                        <p className="text-xs text-warn">몰에서 상품 정보를 조회하지 못해 댓글 · DM에는 쓸 수 없어요</p>
                       )}
                     </div>
                     <Badge variant={p.onSale ? "ok" : "warn"}>{p.statusLabel}</Badge>
@@ -420,6 +432,7 @@ export function LinkStep({
                       className="h-9 w-full rounded-md border border-input bg-card px-3 text-base sm:text-sm"
                     />
                     {!moa.revealAt && <p className="text-xs text-risk">공개 시각을 골라 주세요.</p>}
+                    {moa.revealAt && revealPast && <p className="text-xs text-risk">이미 지난 시각이에요. 다시 골라 주세요.</p>}
                   </div>
                 )}
               </div>
@@ -448,6 +461,7 @@ export function LinkStep({
             product: editing.product,
             choices: editing.choices,
             mediaUrl: previewUrl ?? null,
+            turningOn: editing.turningOn,
             onConfirm: (config, product) => {
               const productAuto = !product ? !first : !!first && product.shop === first.shop && product.shopProductId === first.productId;
               const v: WizardAutomation = { config, product, productAuto };

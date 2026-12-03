@@ -63,6 +63,8 @@ export interface CaptionResultHandle {
   commit: () => Promise<boolean>;
   /** 저장 여부와 상관없이 지금 칸에 적힌 글이 하나라도 있으면 true — 빈 캡션이면 지울 때 묻지 않는 데 쓴다 */
   hasText: () => boolean;
+  /** 지금 칸에 적힌 캡션 — commit() 직후 부모 상태가 아직 바뀌기 전에 빈 칸을 확인하는 데 쓴다 */
+  draft: () => Captions;
 }
 
 // 초안 어딘가에 공백 아닌 글자가 있는지(제목 · 본문 · 해시태그 · 카테고리 전부)
@@ -279,6 +281,7 @@ export const CaptionResult = forwardRef<
     () => ({
       commit: async () => (dirty ? persist() : true),
       hasText: () => draftHasText(draft),
+      draft: () => fromDraft(draft),
     }),
     [dirty, persist, draft],
   );

@@ -80,6 +80,8 @@ export type SettingsTarget =
       choices?: ProductView[];
       /** 미리 보기에 쓸 이 게시물 썸네일(콘텐츠 생성에서 올린 사진 · 영상 첫 장면) */
       mediaUrl?: string | null;
+      /** 스위치를 켰는데 채울 칸이 있어 열린 창 — 빈 칸을 바로 보여 주고 버튼은 "켜기" */
+      turningOn?: boolean;
       onConfirm: (config: AutomationConfig, product: ProductView | null) => void;
     };
 
@@ -141,6 +143,13 @@ export function SettingsModal({
     ),
   );
   const [product, setProduct] = useState<ProductView | null>(target.product);
+  // 콘텐츠 생성에서 스위치를 켰는데 채울 칸이 있어 열린 창 — 저장을 누르기 전에 빈 칸을 바로 보여 준다(2026-12-03)
+  const turningOn = target.mode === "wizard" && !!target.turningOn;
+  const [initialErrors] = useState<ConfigErrors>(() =>
+    turningOn
+      ? validateConfig(cfg, { platform, product: target.product ? { name: target.product.name, url: target.product.url, soldOut: target.product.soldOut } : null })
+      : {},
+  );
   // DM이 켜져 있으면 DM 칸은 펼친 채로 연다 — 접혀 있으면 보내는 형태 · 문구가 안 보인다(2026-12-03 지적)
   const [open, setOpen] = useState<Set<SectionKey>>(
     // 키워드 댓글인데 키워드가 비어 있으면(유튜브 기본) 키워드 칸도 펼쳐 둔다 — 접혀 있으면 저장 오류가 난 뒤에야 보였다(2026-12-03)
@@ -149,12 +158,15 @@ export function SettingsModal({
         ...(cfg.preset === "custom" ? (["first"] as const) : []),
         ...(cfg.dm.on && !yt ? (["dm"] as const) : []),
         ...(isTriggerRelevant(cfg) && cfg.trig.mode === "keyword" && cfg.trig.keywords.length === 0 ? (["trig"] as const) : []),
+        ...(Object.keys(initialErrors).filter((k) => k !== "product") as SectionKey[]),
       ]),
   );
-  const [errors, setErrors] = useState<ConfigErrors>({});
+  const [errors, setErrors] = useState<ConfigErrors>(initialErrors);
   // 모달이 떠 있는 동안 토스트는 모달 뒤에 가려져서, 창 안 알림은 아래 줄에 보여 준다
   const [formError, setFormError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(
+    turningOn ? "빨간 칸을 채우고 '켜기'를 누르면 자동화가 켜져요. 그냥 닫으면 꺼진 채로 남아요." : null,
+  );
   const [pv, setPv] = useState<"comment" | "dm">("comment");
   const [replyIdx, setReplyIdx] = useState(0);
   const [tplName, setTplName] = useState<string | null>(null);
@@ -921,7 +933,7 @@ export function SettingsModal({
           </Button>
         )}
         <Button onClick={save} disabled={!anyOn || saving}>
-          {saving ? "저장 중…" : isEdit || wizard ? "저장" : "켜기"}
+          {saving ? "저장 중…" : turningOn ? "켜기" : isEdit || wizard ? "저장" : "켜기"}
         </Button>
       </div>
     </DialogShell>
