@@ -254,9 +254,16 @@ export function VideoDropzone({
                   </span>
                 )}
               </p>
+              {/* 표지 이미지가 있으면 워커가 그 이미지를 먼저 쓴다(worker/processors/publish-processor.ts) — 장면은 대체용(2026-12-03) */}
               <p className="mt-0.5 text-xs text-muted-foreground">
-                원하는 장면에서 멈춘 뒤 버튼을 눌러 주세요. 유튜브 · 인스타그램 · 틱톡
-                표지로 함께 써요.
+                {coverImage ? (
+                  <>
+                    <b className="font-semibold text-ink-2">아래 표지 이미지가 우선이에요.</b> 고른 장면은 표지
+                    이미지를 쓸 수 없을 때만 써요.
+                  </>
+                ) : (
+                  "원하는 장면에서 멈춘 뒤 버튼을 눌러 주세요. 유튜브 · 인스타그램 · 틱톡 표지로 함께 써요."
+                )}
               </p>
             </div>
             <Button

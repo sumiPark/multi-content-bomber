@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Check, Pencil, XIcon } from "lucide-react";
+import { Check, Pencil, Sparkles, TriangleAlert, XIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -56,7 +56,24 @@ interface CaptionResultProps {
   onSaved?: (captions: Captions, savedAt: string) => void;
   /** 카드 제목 — 마법사에서 직접 쓰기면 "캡션"(직접 쓴 글에 "AI 캡션"이 붙지 않게, 2026-12-03) */
   title?: string;
+  /**
+   * 캡션을 쓴 뒤 계정을 더해 새로 생긴 플랫폼 칸(마법사, 2026-12-03). 그중 아직 빈 칸을 안내하고 탭에 표시한다.
+   * onFill이 있으면(AI로 쓰기 모드) 빈 칸만 AI로 채우는 버튼을 보여 준다.
+   */
+  addedEmpty?: {
+    keys: CaptionKey[];
+    onFill?: (keys: CaptionKey[]) => void;
+    filling?: boolean;
+  };
 }
+
+type CaptionKey = "youtube" | "instagram" | "tiktok" | "threads";
+const CAPTION_KEY_LABEL: Record<CaptionKey, string> = {
+  youtube: "유튜브",
+  instagram: "인스타그램",
+  tiktok: "틱톡",
+  threads: "스레드",
+};
 
 export interface CaptionResultHandle {
   /**
@@ -205,6 +222,7 @@ export const CaptionResult = forwardRef<
     alwaysEditing = false,
     onSaved,
     title = "AI 캡션",
+    addedEmpty,
   },
   ref,
 ) {
@@ -247,6 +265,14 @@ export const CaptionResult = forwardRef<
   }, [draft]);
 
   const threadsIssue = threadsProblem(draft.threads);
+  // 새로 생긴 칸 중 아직 비어 있는 것 — 적는 대로 바로 사라진다
+  const emptyAdded = (addedEmpty?.keys ?? []).filter((k) => draft[k] && !draftHasText(draft[k]));
+  // 비워 두면 발행이 실패하는 칸(유튜브 제목 · 스레드 글)은 마법사가 따로 빨갛게 알린다. 인스타 · 틱톡은 캡션 없이 올라간다
+  const emptyOptional = emptyAdded.filter((k) => k === "instagram" || k === "tiktok");
+  const tabMark = (k: CaptionKey) =>
+    emptyAdded.includes(k) ? (
+      <span aria-label="비어 있음" className="ml-1 inline-block size-1.5 rounded-full bg-warn" />
+    ) : null;
 
   // 실제 저장 로직 — 성공 여부 반환. 버튼/commit() 양쪽에서 재사용.
   const persist = useCallback(async (): Promise<boolean> => {
@@ -375,6 +401,31 @@ export const CaptionResult = forwardRef<
           </div>
         </div>
         {error && <p className="mt-3 text-sm text-destructive">{error}</p>}
+        {emptyAdded.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-2.5 rounded-lg border border-warn/40 bg-warn-soft px-3.5 py-3 text-sm text-ink-2">
+            <TriangleAlert className="size-4 shrink-0 text-warn" />
+            <p className="min-w-0 flex-1">
+              새로 고른 {emptyAdded.map((k) => CAPTION_KEY_LABEL[k]).join(" · ")} 캡션이 비어 있어요.
+              {emptyOptional.length > 0 &&
+                ` ${emptyOptional.map((k) => CAPTION_KEY_LABEL[k]).join(" · ")}은 비워 두면 캡션 없이 올라가요.`}
+            </p>
+            {addedEmpty?.onFill && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => addedEmpty.onFill?.(emptyAdded)}
+                disabled={addedEmpty.filling || saving}
+              >
+                <Sparkles className="size-4" />
+                {addedEmpty.filling
+                  ? "쓰는 중..."
+                  : emptyAdded.length === 1
+                    ? "이 플랫폼만 AI로 쓰기"
+                    : `빈 플랫폼 ${emptyAdded.length}개만 AI로 쓰기`}
+              </Button>
+            )}
+          </div>
+        )}
       </CardHeader>
       <CardContent className="space-y-6">
         {thumbnails.length > 0 && (
@@ -406,16 +457,16 @@ export const CaptionResult = forwardRef<
             }}
           >
             {activeTabs.includes("youtube") && (
-              <TabsTrigger value="youtube">유튜브</TabsTrigger>
+              <TabsTrigger value="youtube">유튜브{tabMark("youtube")}</TabsTrigger>
             )}
             {activeTabs.includes("instagram") && (
-              <TabsTrigger value="instagram">인스타그램</TabsTrigger>
+              <TabsTrigger value="instagram">인스타그램{tabMark("instagram")}</TabsTrigger>
             )}
             {activeTabs.includes("tiktok") && (
-              <TabsTrigger value="tiktok">틱톡</TabsTrigger>
+              <TabsTrigger value="tiktok">틱톡{tabMark("tiktok")}</TabsTrigger>
             )}
             {activeTabs.includes("threads") && (
-              <TabsTrigger value="threads">스레드</TabsTrigger>
+              <TabsTrigger value="threads">스레드{tabMark("threads")}</TabsTrigger>
             )}
           </TabsList>
 

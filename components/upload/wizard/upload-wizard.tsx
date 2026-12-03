@@ -9,6 +9,7 @@ import {
   Check,
   CircleAlert,
   CircleCheck,
+  Film,
   ImageIcon,
   Info,
   OctagonAlert,
@@ -57,6 +58,7 @@ import { TEXT_ONLY_PLATFORMS } from "@/lib/platforms/types";
 import type { WizardDraft, WizardDraftState } from "@/lib/upload/draft";
 import { uploadMedia, uploadOne } from "@/lib/storage/upload";
 import { isVideoFile } from "@/lib/upload/media-kind";
+import { previewUrlOf } from "@/lib/upload/preview-url";
 import {
   extractImageMeta,
   extractVideoMeta,
@@ -316,6 +318,9 @@ export function UploadWizard({
   const captionRef = useRef<CaptionResultHandle>(null);
   // 써 둔 캡션이 있을 때 방법을 바꾸려 하면 확인 창을 띄운다 — 고른 방법을 여기 둔다
   const [pendingCaptionMode, setPendingCaptionMode] = useState<CaptionMode | null>(null);
+  // 캡션을 쓴 뒤 계정을 더해 새로 생긴 캡션 칸 — 비어 있으면 캡션 단계에서 알리고, AI로 쓰기면 그 칸만 채울 수 있다(2026-12-03)
+  const [addedCaptionKeys, setAddedCaptionKeys] = useState<Array<keyof Captions>>([]);
+  const [fillingCaptions, setFillingCaptions] = useState(false);
 
   const selectedPreset = useMemo(
     () => presets.find((p) => p.id === presetId),
@@ -485,6 +490,15 @@ export function UploadWizard({
     resumedMedia &&
     mediaPaths.length > 0 &&
     (mediaType === "IMAGE" ? files.length === 0 : !videoFile);
+  // 미리 보기에 쓸 사진 — 영상은 실제 게시 표지와 같은 순서(표지 이미지 → 고른 장면 → 첫 장면, 2026-12-03).
+  // 캡션 카드 썸네일은 AI가 분석한 사진(첫 장면)이라 thumbnailUrls를 그대로 쓴다.
+  const localCover = coverImage ?? (coverSeconds !== null ? coverBlob : null);
+  const previewImageUrl =
+    mediaType === "TEXT"
+      ? null
+      : mediaType === "VIDEO"
+        ? (localCover ? previewUrlOf(localCover) : usingResumedMedia ? draft?.coverUrl : null) ?? thumbnailUrls[0] ?? null
+        : (thumbnailUrls[0] ?? null);
 
   const canAdvanceStep2 = useMemo(() => {
     if (mediaType === "TEXT") return validation?.ok ?? false;
@@ -614,7 +628,11 @@ export function UploadWizard({
     const fitted = fitCaptionsToPlatforms(captions, platforms, removedCaptionsRef.current);
     if (!fitted.changed) return;
     removedCaptionsRef.current = fitted.removed;
-    if (fitted.added) platformAddedRef.current = true;
+    if (fitted.added) {
+      platformAddedRef.current = true;
+      const newKeys = (Object.keys(fitted.captions) as Array<keyof Captions>).filter((k) => !captions[k]);
+      setAddedCaptionKeys((prev) => [...new Set([...prev, ...newKeys])]);
+    }
     captionsAdjustedRef.current = true;
     setCaptions(fitted.captions);
   }
@@ -692,6 +710,7 @@ export function UploadWizard({
         !!contentId && uploadedKeyRef.current !== "T" && !(resumedMedia && mediaPaths.length === 0);
       if (reset) {
         setCaptions(null);
+        setAddedCaptionKeys([]);
         setContentId(null);
         setSavedAt(null);
         setThumbnailUrls([]);
@@ -803,6 +822,7 @@ export function UploadWizard({
       // 그대로 두면 옛 미디어로 발행되므로 캡션을 다시 쓰게 한다.
       if (contentId) {
         setCaptions(null);
+        setAddedCaptionKeys([]);
         setContentId(null);
         setSavedAt(null);
         setThumbnailUrls([]);
@@ -869,6 +889,39 @@ export function UploadWizard({
       setThumbnailUrls(result.thumbnailUrls);
     } finally {
       setGenerating(false);
+    }
+  }
+
+  // 새로 생긴 빈 칸만 AI로 쓴다 — 다른 플랫폼 글(저장 전 고친 것 포함)은 그대로 두고 합쳐 저장한다
+  async function handleFillCaptions(keys: Array<keyof Captions>) {
+    if (!contentId || !captions || keys.length === 0) return;
+    setError(null);
+    setFillingCaptions(true);
+    try {
+      const current = captionRef.current?.draft() ?? captions;
+      const platforms = (Object.keys(CAPTION_KEY) as Platform[]).filter((p) => keys.includes(CAPTION_KEY[p]));
+      const result: RegenerateCaptionsResult = await regenerateCaptionsAction({
+        contentId,
+        mediaType,
+        analyzePaths,
+        description: description.trim() || undefined,
+        presetId: presetId || undefined,
+        accountIds: selectedAccountIds,
+        platforms: selectedPlatforms,
+        previousCaptions: current,
+        fillOnly: platforms,
+      });
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setCaptions(result.captions);
+      // 인스타 점검 메모는 인스타 칸을 새로 썼을 때만 바꾼다
+      if (keys.includes("instagram")) setCaptionReviewNotes(result.reviewNotes);
+      setSavedAt(result.savedAt);
+      captionsAdjustedRef.current = false;
+    } finally {
+      setFillingCaptions(false);
     }
   }
 
@@ -978,6 +1031,7 @@ export function UploadWizard({
       platformAddedRef.current = false;
       removedCaptionsRef.current = {};
       setCaptions(null);
+      setAddedCaptionKeys([]);
       setCaptionReviewNotes([]);
       setContentId(null);
       setSavedAt(null);
@@ -1179,6 +1233,7 @@ export function UploadWizard({
         furthest={furthestStep}
         onJump={(s) => void jumpTo(s)}
         disabled={busy}
+        warnSteps={addedCaptionKeys.some((k) => captionKeyEmpty(captions, k)) ? [3] : []}
       />
 
       <section className="min-w-0 rounded-lg border bg-card">
@@ -1260,6 +1315,13 @@ export function UploadWizard({
             canAdvance={canAdvanceStep2}
             blockReason={canAdvanceStep2 ? null : step2Reason}
             usingResumedMedia={usingResumedMedia}
+            resumedItems={
+              mediaType === "VIDEO"
+                ? previewImageUrl
+                  ? [{ url: previewImageUrl, video: true }]
+                  : []
+                : thumbnailUrls.map((url, i) => ({ url, video: analyzePaths[i] !== mediaPaths[i] }))
+            }
             textAllowed={textAllowed}
             igCropItems={igCropItems}
             igAutoFit={igAutoFit}
@@ -1286,6 +1348,11 @@ export function UploadWizard({
             onGenerate={handleGenerate}
             onStartManual={handleStartManual}
             onRegenerate={handleRegenerate}
+            addedEmpty={{
+              keys: addedCaptionKeys,
+              onFill: captionMode === "ai" ? (keys) => void handleFillCaptions(keys) : undefined,
+              filling: fillingCaptions,
+            }}
             onCaptionsSaved={setCaptions}
             onSavedAtChange={setSavedAt}
             captionRef={captionRef}
@@ -1331,7 +1398,7 @@ export function UploadWizard({
                       }
                     : undefined
                 }
-                previewUrl={mediaType === "TEXT" ? null : (thumbnailUrls[0] ?? null)}
+                previewUrl={previewImageUrl}
                 revealPast={moaRevealPast}
               />
             </StepBody>
@@ -1370,7 +1437,7 @@ export function UploadWizard({
                 validation={validation}
                 mediaType={mediaType}
                 mediaCount={mediaCount}
-                thumbnailUrl={thumbnailUrls[0] ?? null}
+                thumbnailUrl={previewImageUrl}
                 onJump={moveTo}
                 canComplete={canComplete}
                 missingCaptions={missingCaptions}
@@ -1577,6 +1644,14 @@ function captionPlatformCount(captions: Captions | null): number {
     captions.tiktok?.caption.trim(),
     captions.threads?.caption.trim(),
   ].filter(Boolean).length;
+}
+
+// 그 플랫폼 캡션 칸이 있는데 글이 없는지 — 계정을 더해 새로 생긴 칸을 왼쪽 단계 목록에 "확인 필요"로 보이는 데 쓴다
+function captionKeyEmpty(captions: Captions | null, key: keyof Captions): boolean {
+  if (!captions) return false;
+  if (key === "youtube") return !!captions.youtube && !(captions.youtube.title.trim() || captions.youtube.description.trim());
+  const c = captions[key];
+  return !!c && !c.caption.trim();
 }
 
 // 비어 있으면 발행이 실패하는 칸 — 유튜브 제목(필수) · 스레드 글(글이 본문). 인스타 · 틱톡은 캡션 없이도 올라간다.
@@ -2105,6 +2180,7 @@ function Step2Media({
   canAdvance,
   blockReason,
   usingResumedMedia,
+  resumedItems,
   textAllowed,
   igCropItems,
   igAutoFit,
@@ -2136,19 +2212,48 @@ function Step2Media({
   onNext: () => void;
   canAdvance: boolean;
   usingResumedMedia: boolean;
+  /** 이어서 하기로 연 임시 저장분의 사진(영상은 표지) — 무엇이 저장돼 있는지 보여 준다(2026-12-03) */
+  resumedItems: { url: string; video: boolean }[];
 }) {
+  // 임시 저장분을 쓰는 동안은 업로드 칸을 숨기고 저장한 사진을 보여 준다. "새로 고르기"를 눌러야 업로드 칸이 열린다
+  // — 예전엔 빈 업로드 칸에 한 장만 놓아도 저장분 전체가 바뀌고 캡션이 지워졌다.
+  const [pickNew, setPickNew] = useState(false);
+  const [confirmPickNew, setConfirmPickNew] = useState(false);
+  const mediaWord = mediaType === "IMAGE" ? "사진" : "영상";
+  const showResumed = usingResumedMedia && !pickNew && mediaType !== "TEXT";
   return (
     <>
       <StepBody>
         {usingResumedMedia && (
-          <div className="flex gap-2.5 rounded-lg bg-brand-soft px-3.5 py-3 text-sm text-ink-2">
-            <Info className="mt-0.5 size-4 shrink-0 text-primary" />
-            <p>
-              임시 저장한 {mediaType === "IMAGE" ? "사진" : "영상"}이 이미 올라가 있어요. 그대로
-              쓰려면 다음으로 넘어가세요. 새로 고르면 캡션을 다시 써야 해요.
+          <div className="flex flex-wrap items-center gap-2.5 rounded-lg bg-brand-soft px-3.5 py-3 text-sm text-ink-2">
+            <Info className="size-4 shrink-0 text-primary" />
+            <p className="min-w-0 flex-1">
+              {pickNew
+                ? `새 ${mediaWord}을 고르기 전까지는 임시 저장한 ${mediaWord}이 그대로예요.`
+                : `임시 저장한 ${mediaWord}이 이미 올라가 있어요. 그대로 쓰려면 다음으로 넘어가세요.`}
             </p>
+            {pickNew && (
+              <Button variant="outline" size="sm" onClick={() => setPickNew(false)}>
+                저장한 {mediaWord} 그대로 쓰기
+              </Button>
+            )}
           </div>
         )}
+        <ConfirmDialog
+          open={confirmPickNew}
+          title={`${mediaWord}을 새로 고를까요?`}
+          confirmLabel="새로 고르기"
+          onConfirm={() => {
+            setConfirmPickNew(false);
+            setPickNew(true);
+          }}
+          onClose={() => setConfirmPickNew(false)}
+        >
+          <p>
+            새로 고른 {mediaWord}으로 다음 단계에 넘어가면 써 둔 캡션이 지워지고 다시 써야 해요. 임시 저장한{" "}
+            {mediaWord}에 더하거나 순서를 바꿀 수는 없어요.
+          </p>
+        </ConfirmDialog>
         <div className="flex flex-wrap items-center gap-3">
           <Segmented<MediaType>
             ariaLabel="올릴 것"
@@ -2173,6 +2278,41 @@ function Step2Media({
           <div className="flex gap-2.5 rounded-lg bg-brand-soft px-3.5 py-3 text-sm text-ink-2">
             <Info className="mt-0.5 size-4 shrink-0 text-primary" />
             <p>사진 · 영상 없이 글만 올려요. 다음 단계에서 글을 써요.</p>
+          </div>
+        ) : showResumed ? (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-medium">
+                임시 저장한 {mediaWord}
+                {mediaType === "IMAGE" && <span className="text-muted-foreground tabular-nums"> ({resumedItems.length}장)</span>}
+              </p>
+              <Button variant="outline" size="sm" onClick={() => setConfirmPickNew(true)} disabled={uploading}>
+                새로 고르기
+              </Button>
+            </div>
+            {resumedItems.length > 0 ? (
+              <ul className="grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-5">
+                {resumedItems.map((item, i) => (
+                  <li key={item.url} className="relative aspect-square overflow-hidden rounded-md border bg-muted">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={item.url} alt={`임시 저장한 ${mediaWord} ${i + 1}`} className="size-full object-cover" />
+                    {mediaType === "IMAGE" && (
+                      <span className="absolute left-1 top-1 rounded bg-black/60 px-1.5 py-0.5 text-xs font-medium text-white tabular-nums">
+                        {i + 1}
+                      </span>
+                    )}
+                    {item.video && (
+                      <span className="absolute right-1 bottom-1 inline-flex items-center gap-1 rounded bg-black/60 px-1.5 py-0.5 text-xs font-medium text-white">
+                        <Film className="size-3" />
+                        {mediaType === "VIDEO" ? "표지" : "영상"}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-muted-foreground">미리 보기를 불러오지 못했어요. 다음으로 넘어가면 저장한 {mediaWord}으로 올려요.</p>
+            )}
           </div>
         ) : mediaType === "IMAGE" ? (
           <ImageDropzone onChange={onChangeFiles} initialFiles={files} allowVideo />
@@ -2406,6 +2546,7 @@ function Step3Caption({
   onGenerate,
   onStartManual,
   onRegenerate,
+  addedEmpty,
   onCaptionsSaved,
   onSavedAtChange,
   captionRef,
@@ -2440,6 +2581,8 @@ function Step3Caption({
   onGenerate: () => void;
   onStartManual: () => void;
   onRegenerate: () => void;
+  /** 계정을 더해 새로 생긴 캡션 칸 — CaptionResult가 빈 칸을 알리고, AI로 쓰기면 채우기 버튼을 보여 준다 */
+  addedEmpty: React.ComponentProps<typeof CaptionResult>["addedEmpty"];
   onCaptionsSaved: (captions: Captions) => void;
   onSavedAtChange: (savedAt: string) => void;
   captionRef: React.RefObject<CaptionResultHandle | null>;
@@ -2611,6 +2754,7 @@ function Step3Caption({
                 thumbnails={thumbnailUrls}
                 alwaysEditing
                 title={captionMode === "ai" ? "AI 캡션" : "캡션"}
+                addedEmpty={addedEmpty}
                 onSaved={(c, at) => {
                   onCaptionsSaved(c);
                   onSavedAtChange(at);

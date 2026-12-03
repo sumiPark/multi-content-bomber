@@ -57,12 +57,19 @@ async function loadDraft(
           data.media_urls.map((p) => itemThumbs(metadata)[p] ?? p);
   }
 
-  const { data: signed } =
+  // 영상 표지 — 실제 게시와 같은 순서(표지 이미지 → 고른 장면). 미리 보기가 첫 장면만 보여 주던 문제(2026-12-03)
+  const coverPath =
+    data.media_type === "VIDEO"
+      ? [metadata.cover_image_path, metadata.cover_path].find((x): x is string => typeof x === "string" && !!x)
+      : undefined;
+  const [{ data: signed }, { data: coverSigned }] = await Promise.all([
     state.analyzePaths.length > 0
-      ? await supabase.storage
-          .from("media")
-          .createSignedUrls(state.analyzePaths, DRAFT_THUMB_TTL_SECONDS)
-      : { data: [] };
+      ? supabase.storage.from("media").createSignedUrls(state.analyzePaths, DRAFT_THUMB_TTL_SECONDS)
+      : Promise.resolve({ data: [] as { signedUrl: string }[] }),
+    coverPath
+      ? supabase.storage.from("media").createSignedUrl(coverPath, DRAFT_THUMB_TTL_SECONDS)
+      : Promise.resolve({ data: null }),
+  ]);
 
   return {
     contentId: data.id,
@@ -75,6 +82,7 @@ async function loadDraft(
     thumbnailUrls: (signed ?? [])
       .map((x) => x.signedUrl)
       .filter((u): u is string => Boolean(u)),
+    coverUrl: coverSigned?.signedUrl ?? null,
     internalTitle: data.internal_title ?? "",
     state,
   };

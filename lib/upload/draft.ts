@@ -44,6 +44,8 @@ export interface WizardDraft {
   savedAt: string;
   draftSavedAt: string;
   thumbnailUrls: string[];
+  /** 영상의 표지 미리 보기 — 따로 올린 표지 이미지, 없으면 고른 장면(cover_path). 둘 다 없으면 null */
+  coverUrl: string | null;
   internalTitle: string;
   state: WizardDraftState;
 }

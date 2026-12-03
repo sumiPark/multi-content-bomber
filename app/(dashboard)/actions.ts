@@ -80,6 +80,9 @@ const regenerateInputSchema = z
     accountIds: z.array(z.string().uuid()).max(50).optional(),
     platforms: z.array(z.enum(PLATFORMS)).min(1).max(PLATFORMS.length),
     previousCaptions: captionsSchema,
+    // 이 플랫폼만 새로 쓰고 나머지는 previousCaptions(지금 칸에 적힌 글) 그대로 둔다 —
+    // 캡션을 쓴 뒤 계정을 더해 빈 칸이 생겼을 때(2026-12-03). 없으면 전체를 다른 스타일로 다시 쓴다.
+    fillOnly: z.array(z.enum(PLATFORMS)).min(1).max(PLATFORMS.length).optional(),
   })
   .superRefine(checkMedia);
 
@@ -164,6 +167,23 @@ export type RegenerateCaptionsResult =
 
 type Platform = ContentPlatform;
 type MediaType = (typeof MEDIA_TYPES)[number];
+
+const CAPTION_KEYS: Record<Platform, keyof Captions> = {
+  YOUTUBE: "youtube",
+  INSTAGRAM: "instagram",
+  TIKTOK: "tiktok",
+  THREADS: "threads",
+};
+
+// 지금 캡션에 새로 쓴 플랫폼 칸만 바꿔 넣는다. 나머지 플랫폼 글은 손대지 않는다.
+function mergeFilledCaptions(current: Captions, generated: Captions, platforms: Platform[]): Captions {
+  const out: Captions = { ...current };
+  for (const p of platforms) {
+    const key = CAPTION_KEYS[p];
+    if (generated[key]) Object.assign(out, { [key]: generated[key] });
+  }
+  return out;
+}
 
 function buildBlankCaptions(platforms: Platform[]): Captions {
   return {
@@ -598,18 +618,21 @@ export async function regenerateCaptionsAction(
       // 다시 쓰기 입력엔 원본 경로가 없어 콘텐츠에서 읽는다 — 섞인 영상 장을 알려 주려고
       supabase.from("contents").select("media_urls").eq("id", parsed.data.contentId).maybeSingle(),
     ]);
+    const fillOnly = parsed.data.fillOnly;
     ({ captions, reviewNotes } = await generateCaptions(
       signed.urls,
       {
         mediaType: parsed.data.mediaType,
         description: parsed.data.description,
         presetInstructions,
-        platforms: parsed.data.platforms,
-        previousCaptions: parsed.data.previousCaptions,
+        platforms: fillOnly ?? parsed.data.platforms,
+        // 빈 칸만 채울 땐 "다른 스타일로" 요청을 붙이지 않는다
+        previousCaptions: fillOnly ? undefined : parsed.data.previousCaptions,
         itemKinds: mediaRow ? mediaItemKinds(mediaRow.media_urls) : undefined,
         ...context,
       },
     ));
+    if (fillOnly) captions = mergeFilledCaptions(parsed.data.previousCaptions, captions, fillOnly);
   } catch (err) {
     console.error("[regenerateCaptionsAction] OpenAI failed:", err);
     return {
