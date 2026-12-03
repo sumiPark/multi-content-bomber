@@ -70,12 +70,11 @@ import { extractFirstFrame } from "@/lib/video/extract-frame";
 import { linkContentToMoa } from "@/app/(dashboard)/moa/actions";
 import { toast } from "@/components/ui/toast";
 import type { TemplateView } from "@/components/post-automations/types";
-import { AutomationBox, automationTargets, hasAutomatable, type WizardAutomations } from "./automation-box";
+import { automationTargets, hasAutomatable, type WizardAutomations } from "./automation-box";
+import { LinkStep, unfinishedAutomations } from "./link-step";
 import {
   EMPTY_MOA_LINK,
-  MoaLinkBox,
   moaTargetAccounts,
-  type MoaLinkProduct,
   type MoaLinkState,
   type MoaWizardPage,
 } from "./moa-link-box";
@@ -85,9 +84,13 @@ const STEPS = [
   { key: 1, label: "계정 고르기", description: "올릴 계정을 고르세요. 그룹마다 한 번에 고를 수 있어요." },
   { key: 2, label: "사진 · 영상", description: "계정마다 올릴 수 있는 형식인지 바로 확인해요." },
   { key: 3, label: "캡션 쓰기", description: "플랫폼마다 글자 수 · 해시태그 규칙에 맞춰 따로 써요." },
+  // 상품 · 모아링크 · 댓글 자동화 · 시리즈는 마지막 단계에 섞여 헷갈려 따로 뺐다(사용자 결정, 2026-12-03, DESIGN.md 7장).
+  // 모아링크 · 자동화를 못 쓰는 역할이고 시리즈도 없으면 이 단계를 건너뛴다.
+  { key: 4, label: "상품 · 댓글", description: "모아링크 카드 · 댓글 자동화 · 시리즈를 정해요." },
   // 미리 보기는 입력이 없는 단계라 올릴 시각과 합쳤다 — 클릭 한 번 줄임(사용자 요청, 2026-12-03)
-  { key: 4, label: "확인 · 올리기", description: "계정마다 어떻게 보일지 확인하고, 바로 올리거나 시각을 정하세요." },
+  { key: 5, label: "확인 · 올리기", description: "계정마다 어떻게 보일지 확인하고, 바로 올리거나 시각을 정하세요." },
 ];
+const LINK_STEP = 4;
 const LAST_STEP = STEPS.length;
 
 const PLATFORM_LABEL: Record<Platform, string> = {
@@ -329,6 +332,13 @@ export function UploadWizard({
     [selectedAccounts, seriesOptions],
   );
 
+  // 상품 · 댓글 단계를 쓰는지 — 모아링크 · 자동화를 쓸 수 있거나(관리자 · 매니저) 고른 계정에 시리즈가 있을 때
+  const hasLinkStep =
+    !!moaPages || (!!automationTemplates && hasAutomatable(selectedAccounts)) || seriesRows.length > 0;
+  const visibleSteps = hasLinkStep ? STEPS : STEPS.filter((s) => s.key !== LINK_STEP);
+  const afterCaptionStep = hasLinkStep ? LINK_STEP : LAST_STEP;
+  const stepNo = (key: number) => visibleSteps.findIndex((s) => s.key === key) + 1;
+
   // 글만 올리기(0058) — 고른 플랫폼이 모두 스레드일 때만.
   const textAllowed =
     selectedPlatforms.length > 0 &&
@@ -470,6 +480,20 @@ export function UploadWizard({
   }, [mediaType, files, videoFile, validation, usingResumedMedia]);
 
   const canAdvanceStep3 = !!captions;
+
+  // 상품 · 댓글에서 마저 정할 칸 — 키워드 등이 빈 자동화, 시각을 안 고른 "시각 정하기" 카드 공개
+  const unfinishedAuto = automationTemplates ? unfinishedAutomations(automations, selectedAccounts) : [];
+  const moaRevealMissing =
+    !!moaPages &&
+    moaLink.products.length > 0 &&
+    moaLink.reveal === "AT" &&
+    !moaLink.revealAt &&
+    moaTargetAccounts(moaLink, selectedAccounts, moaPages).length > 0;
+  const linkStepBlocked = unfinishedAuto.length > 0 || moaRevealMissing;
+
+  // 상품 · 댓글 단계가 없는 경우(권한 없음 · 시리즈 없음) 그 단계에 있지 않게 한다(임시 저장분을 이어서 열 때).
+  // 렌더 중에 바로 고친다 — 다음 렌더에서는 조건이 풀려 다시 돌지 않는다.
+  if (step === LINK_STEP && !hasLinkStep) moveTo(LAST_STEP);
 
   // 마지막 단계에서 올리기를 누를 수 있는지 — 캡션 · 계정이 있고 미디어 규격에 맞을 때
   const canComplete =
@@ -828,13 +852,17 @@ export function UploadWizard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, captionMode, captions]);
 
-  // 3단계(캡션) → 4단계로 넘어가기 전, 미저장 편집을 먼저 확정 저장한다.
-  async function advanceFromStep3() {
+  // 3단계(캡션) → 다음 단계로 넘어가기 전, 미저장 편집을 먼저 확정 저장한다.
+  async function advanceFromStep3(target = afterCaptionStep) {
     if (captionRef.current) {
       const ok = await captionRef.current.commit();
       if (!ok) return; // 저장 실패 시 CaptionResult가 에러를 표시하므로 멈춘다.
     }
-    moveTo(4);
+    if (target === LAST_STEP && hasLinkStep && linkStepBlocked) {
+      moveTo(LINK_STEP); // 마저 정할 칸이 있으면 상품 · 댓글에서 멈춘다
+      return;
+    }
+    moveTo(target);
   }
 
   // 왼쪽 단계 목록에서 고른 단계로 간다. 뒤로는 바로, 앞으로는 한 번 들어갔던 단계까지만 —
@@ -856,7 +884,11 @@ export function UploadWizard({
       await advanceFromStep2(target);
       return;
     }
-    if (step === 3) await advanceFromStep3();
+    if (step === 3) {
+      await advanceFromStep3(target);
+      return;
+    }
+    if (step === LINK_STEP && !linkStepBlocked) moveTo(target);
   }
 
   function handleSwitchCaptionMode(next: CaptionMode) {
@@ -908,6 +940,12 @@ export function UploadWizard({
       completingRef.current = false;
       setCompleting(false);
       setError("모아링크 카드 공개 시각을 골라 주세요.");
+      return;
+    }
+    if (unfinishedAuto.length > 0) {
+      completingRef.current = false;
+      setCompleting(false);
+      setError("댓글 자동화 설정이 남은 계정이 있어요. 상품 · 댓글 단계에서 마저 정해 주세요.");
       return;
     }
     const seriesByAccount: Record<string, { seriesId: string; reply: boolean }> = {};
@@ -1022,7 +1060,7 @@ export function UploadWizard({
 
   // 끝낸 단계로만 되돌아간다. 업로드 · 캡션 생성 · 등록 중에는 막는다.
   const busy = uploading || generating || completing || savingDraft;
-  const currentStep = STEPS[step - 1];
+  const currentStep = STEPS.find((s) => s.key === step) ?? STEPS[0];
 
   // 3 · 4단계 아래 줄의 '임시 저장' — 캡션을 만든 뒤(콘텐츠가 생긴 뒤)부터 누를 수 있다.
   const draftButton = (
@@ -1051,7 +1089,7 @@ export function UploadWizard({
       )}
       <StepIndicator
         current={step}
-        steps={STEPS}
+        steps={visibleSteps}
         furthest={furthestStep}
         onJump={(s) => void jumpTo(s)}
         disabled={busy}
@@ -1061,7 +1099,7 @@ export function UploadWizard({
         <header className="flex flex-wrap items-start justify-between gap-2 border-b px-4 py-3.5">
           <div className="min-w-0">
             <h2 className="text-[15px] font-semibold">
-              {step}. {currentStep.label}
+              {stepNo(step)}. {currentStep.label}
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
               {currentStep.description}
@@ -1164,14 +1202,58 @@ export function UploadWizard({
             onSavedAtChange={setSavedAt}
             captionRef={captionRef}
             onPrev={() => moveTo(2)}
-            onNext={advanceFromStep3}
+            onNext={() => void advanceFromStep3()}
+            nextLabel={STEPS.find((s) => s.key === afterCaptionStep)?.label ?? ""}
             canAdvance={canAdvanceStep3}
             draftButton={draftButton}
             textOnly={mediaType === "TEXT"}
           />
         )}
 
-        {step === 4 && (
+        {step === LINK_STEP && hasLinkStep && (
+          <>
+            <StepBody>
+              <LinkStep
+                accounts={selectedAccounts}
+                moaPages={moaPages}
+                moa={moaLink}
+                onChangeMoa={setMoaLink}
+                templates={automationTemplates}
+                automations={automations}
+                onChangeAutomations={setAutomations}
+                seriesRows={seriesRows.map((r) => ({ accountId: r.account.id, options: r.options }))}
+                seriesChoice={seriesChoice}
+                onChangeSeries={(accountId, seriesId) => {
+                  setSeriesChoice((prev) => ({ ...prev, [accountId]: seriesId }));
+                  // 시리즈를 바꾸면 답글 켜기는 다시 꺼진 상태에서 시작.
+                  setReplyChoice((prev) => ({ ...prev, [accountId]: false }));
+                }}
+                replyChoice={replyChoice}
+                onChangeReply={(accountId, on) => setReplyChoice((prev) => ({ ...prev, [accountId]: on }))}
+              />
+            </StepBody>
+            <StepFooter>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" onClick={() => moveTo(3)}>
+                  이전
+                </Button>
+                {draftButton}
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                {linkStepBlocked && (
+                  <span className="text-xs text-warn">
+                    {unfinishedAuto.length > 0 ? "설정이 남은 계정이 있어요" : "카드 공개 시각을 골라 주세요"}
+                  </span>
+                )}
+                <Button onClick={() => moveTo(LAST_STEP)} disabled={linkStepBlocked}>
+                  다음: {STEPS[LAST_STEP - 1].label}
+                </Button>
+              </div>
+            </StepFooter>
+          </>
+        )}
+
+        {step === LAST_STEP && (
           <Step5Schedule
             reviewSection={
               <ReviewSection
@@ -1193,74 +1275,35 @@ export function UploadWizard({
             scheduledAt={scheduledAt}
             selectedAccountCount={selectedAccountIds.length}
             hasTikTok={selectedPlatforms.includes("TIKTOK")}
-            seriesRows={seriesRows}
-            seriesChoice={seriesChoice}
-            onChangeSeries={(accountId, seriesId) => {
-              setSeriesChoice((prev) => ({ ...prev, [accountId]: seriesId }));
-              // 시리즈를 바꾸면 답글 켜기는 다시 꺼진 상태에서 시작.
-              setReplyChoice((prev) => ({ ...prev, [accountId]: false }));
-            }}
-            replyChoice={replyChoice}
-            onChangeReply={(accountId, on) =>
-              setReplyChoice((prev) => ({ ...prev, [accountId]: on }))
-            }
             completing={completing}
             onChangeMode={setScheduleMode}
             onChangeScheduledAt={setScheduledAt}
-            onPrev={() => moveTo(3)}
+            onPrev={() => moveTo(afterCaptionStep === LINK_STEP ? LINK_STEP : 3)}
             onComplete={handleComplete}
             draftButton={draftButton}
-            moaSection={
-              moaPages ? (
-                <MoaLinkBox
-                  state={moaLink}
-                  onChange={setMoaLink}
-                  accounts={selectedAccounts}
-                  pages={moaPages}
-                  scheduled={scheduleMode === "scheduled"}
-                  disabled={completing}
-                />
-              ) : null
-            }
-            automationSection={
-              automationTemplates ? (
-                <AutomationBox
-                  state={automations}
-                  onChange={setAutomations}
-                  accounts={selectedAccounts}
-                  templates={automationTemplates}
-                  disabled={completing}
-                  moaProducts={moaLink.products}
-                  moaAccountIds={moaPages ? moaTargetAccounts(moaLink, selectedAccounts, moaPages).map((a) => a.id) : []}
-                  onAddToMoa={
-                    moaPages
-                      ? (p) => {
-                          if (p.shop === undefined || p.shopProductId === undefined) return;
-                          if (moaLink.products.some((m) => m.shop === p.shop && m.productId === p.shopProductId)) return;
-                          if (moaLink.products.length >= 10) {
-                            toast("모아링크 상품은 10개까지 연결할 수 있어요.", "risk");
-                            return;
-                          }
-                          setMoaLink({
-                            ...moaLink,
-                            products: [
-                              ...moaLink.products,
-                              {
-                                shop: p.shop as MoaLinkProduct["shop"],
-                                productId: p.shopProductId,
-                                name: p.name,
-                                image: p.image,
-                                price: null,
-                                statusLabel: p.soldOut ? "품절" : "판매 중",
-                                onSale: !p.soldOut,
-                                intro: "",
-                              },
-                            ],
-                          });
-                          toast(`모아링크 상품에 ${p.name}을(를) 추가했어요.`);
+            afterSection={
+              hasLinkStep ? (
+                <AfterComplete
+                  scheduleMode={scheduleMode}
+                  scheduledAt={scheduledAt}
+                  moa={
+                    moaPages && moaLink.products.length > 0
+                      ? {
+                          pages: moaTargetAccounts(moaLink, selectedAccounts, moaPages).length,
+                          reveal: moaLink.reveal,
+                          revealAt: moaLink.revealAt,
                         }
-                      : undefined
+                      : null
                   }
+                  automations={automationTargets(automations, selectedAccounts).map(([a]) => accountLabel(a))}
+                  series={seriesRows.flatMap(({ account, options }) => {
+                    const o = options.find((x) => x.id === seriesChoice[account.id]);
+                    return o
+                      ? [{ account: accountLabel(account), name: o.name, no: o.nextEpisodeNo, reply: replyChoice[account.id] === true }]
+                      : [];
+                  })}
+                  onEdit={() => moveTo(LINK_STEP)}
+                  disabled={completing}
                 />
               ) : null
             }
@@ -1270,7 +1313,8 @@ export function UploadWizard({
 
       <WizardSummary
         className="lg:col-span-2 xl:col-span-1"
-        step={step}
+        stepNo={stepNo(step)}
+        stepTotal={visibleSteps.length}
         internalTitle={internalTitle}
         selectedAccounts={selectedAccounts}
         mediaType={mediaType}
@@ -1295,7 +1339,7 @@ export function UploadWizard({
         automationSummary={
           automationTemplates && hasAutomatable(selectedAccounts)
             ? automationTargets(automations, selectedAccounts).map(([a]) =>
-                a.platform === "INSTAGRAM" ? `@${(a.display_name ?? "").replace(/^@/, "")}` : `${a.platform === "YOUTUBE" ? "유튜브" : "틱톡"} ${a.display_name ?? ""}`,
+                accountLabel(a),
               )
             : undefined
         }
@@ -1404,7 +1448,8 @@ function captionPlatformCount(captions: Captions | null): number {
 
 function WizardSummary({
   className,
-  step,
+  stepNo,
+  stepTotal,
   internalTitle,
   selectedAccounts,
   mediaType,
@@ -1418,7 +1463,8 @@ function WizardSummary({
   automationSummary,
 }: {
   className?: string;
-  step: number;
+  stepNo: number;
+  stepTotal: number;
   internalTitle: string;
   selectedAccounts: SocialAccountSummary[];
   mediaType: MediaType;
@@ -1548,7 +1594,7 @@ function WizardSummary({
       <div className="flex items-center justify-between gap-2 border-b px-4 py-3.5">
         <h3 className="text-[15px] font-semibold">올릴 내용</h3>
         <span className="text-xs text-muted-foreground tabular-nums">
-          {step}/{STEPS.length}단계
+          {stepNo}/{stepTotal}단계
         </span>
       </div>
       <div className="p-4">
@@ -2180,6 +2226,7 @@ function Step3Caption({
   canAdvance,
   draftButton,
   textOnly,
+  nextLabel,
 }: {
   captions: Captions | null;
   contentId: string | null;
@@ -2187,6 +2234,8 @@ function Step3Caption({
   thumbnailUrls: string[];
   /** 사진 · 영상 없이 글만(스레드). AI로 쓰려면 설명이 꼭 있어야 한다. */
   textOnly: boolean;
+  /** 다음 단계 이름 (상품 · 댓글을 건너뛰면 확인 · 올리기) */
+  nextLabel: string;
   description: string;
   presetId: string;
   presets: PresetSummary[];
@@ -2386,7 +2435,7 @@ function Step3Caption({
           {draftButton}
         </div>
         <Button onClick={onNext} disabled={!canAdvance}>
-          다음: {STEPS[3].label}
+          다음: {nextLabel}
         </Button>
       </StepFooter>
     </>
@@ -2606,8 +2655,69 @@ function PreviewCard({
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 마지막 단계 — 미리 보기 + 올릴 시각
+// 마지막 단계 — 미리 보기 + 올릴 시각 + 완료하면
 // ─────────────────────────────────────────────────────────────────────────────
+
+function accountLabel(a: { platform: Platform; display_name: string | null }): string {
+  const n = (a.display_name ?? "이름 없음").replace(/^@/, "");
+  return a.platform === "INSTAGRAM" || a.platform === "THREADS" ? `@${n}` : `${PLATFORM_LABEL[a.platform]} ${n}`;
+}
+
+// 완료하면 일어나는 일 — 상품 · 댓글 단계에서 정한 것을 순서대로 한 줄씩(DESIGN.md 7장 2026-12-03)
+function AfterComplete({
+  scheduleMode,
+  scheduledAt,
+  moa,
+  automations,
+  series,
+  onEdit,
+  disabled,
+}: {
+  scheduleMode: ScheduleMode;
+  scheduledAt: string;
+  /** 모아링크에 올릴 상품이 없으면 null */
+  moa: { pages: number; reveal: "POSTED" | "NOW" | "AT"; revealAt: string } | null;
+  /** 자동화를 켠 계정 */
+  automations: string[];
+  series: { account: string; name: string; no: number; reply: boolean }[];
+  onEdit: () => void;
+  disabled?: boolean;
+}) {
+  const when = scheduleMode === "scheduled" ? (scheduledAt ? `${formatLocalInput(scheduledAt)} 게시` : "예약 시각에 게시") : "바로 게시";
+  const lines: string[] = [when];
+  if (moa && moa.pages > 0) {
+    const at =
+      moa.reveal === "NOW" ? "지금 바로" : moa.reveal === "AT" ? (moa.revealAt ? formatLocalInput(moa.revealAt) : "정한 시각에") : "게시되면";
+    lines.push(`${at} 모아링크 ${moa.pages}곳에 카드 공개`);
+  }
+  if (automations.length > 0) lines.push(`게시되면 댓글 자동화 시작 · ${automations.join(", ")}`);
+  for (const s of series) lines.push(`${s.account} ${s.name} ${s.no}화로 기록${s.reply ? ` · ${s.no - 1}화 댓글에 답글` : ""}`);
+  return (
+    <div className="space-y-2 border-t pt-5">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-semibold text-ink-2">완료하면</p>
+        <Button variant="ghost" size="sm" onClick={onEdit} disabled={disabled}>
+          <Pencil />
+          상품 · 댓글 바꾸기
+        </Button>
+      </div>
+      {lines.length === 1 ? (
+        <p className="text-sm text-muted-foreground">게시만 해요</p>
+      ) : (
+        <ol className="space-y-1.5">
+          {lines.map((l, i) => (
+            <li key={`${i}:${l}`} className="flex items-start gap-2.5 text-sm">
+              <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-2 text-xs text-muted-foreground tabular-nums">
+                {i + 1}
+              </span>
+              <span className="min-w-0">{l}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
 
 // 자주 쓰는 시각 — 편성 칸(08 · 12 · 18 · 21시)과 같은 시각. 늘 미래가 되도록 내일만 둔다.
 const QUICK_TIMES = [8, 12, 18, 21] as const;
@@ -2626,19 +2736,13 @@ function Step5Schedule({
   scheduledAt,
   selectedAccountCount,
   hasTikTok,
-  seriesRows,
-  seriesChoice,
-  onChangeSeries,
-  replyChoice,
-  onChangeReply,
   completing,
   onChangeMode,
   onChangeScheduledAt,
   onPrev,
   onComplete,
   draftButton,
-  moaSection,
-  automationSection,
+  afterSection,
 }: {
   /** 계정마다 어떻게 보일지 — 맨 위에 보인다 */
   reviewSection: React.ReactNode;
@@ -2649,21 +2753,14 @@ function Step5Schedule({
   selectedAccountCount: number;
   // 틱톡은 비즈니스 API로 전체 공개로만 올라간다(lib/platforms/tiktok.ts — 비공개 옵션 없음)
   hasTikTok: boolean;
-  seriesRows: { account: SocialAccountSummary; options: SeriesOption[] }[];
-  seriesChoice: Record<string, string>;
-  onChangeSeries: (accountId: string, seriesId: string) => void;
-  replyChoice: Record<string, boolean>;
-  onChangeReply: (accountId: string, on: boolean) => void;
   completing: boolean;
   onChangeMode: (m: ScheduleMode) => void;
   onChangeScheduledAt: (v: string) => void;
   onPrev: () => void;
   onComplete: () => void;
   draftButton: React.ReactNode;
-  /** 상품 연결 · 모아링크 칸 (0065) */
-  moaSection?: React.ReactNode;
-  /** 댓글 · DM 자동화 칸 (0062) */
-  automationSection?: React.ReactNode;
+  /** 완료하면 일어나는 일 — 상품 · 댓글 단계에서 정한 것 */
+  afterSection?: React.ReactNode;
 }) {
   // 누른 빠른 시각 — 날짜를 직접 바꾸면 해제한다. (값 비교에 현재 시각이 필요 없게 따로 기억)
   const [quickHour, setQuickHour] = useState<number | null>(null);
@@ -2763,76 +2860,7 @@ function Step5Schedule({
           </div>
         )}
 
-        {seriesRows.length > 0 && (
-          <div className="space-y-3 rounded-lg border p-4">
-            <div>
-              <p className="text-sm font-semibold text-ink-2">
-                시리즈 다음 화로 올리기{" "}
-                <span className="text-xs font-normal text-faint">선택</span>
-              </p>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                시리즈의 다음 화라면 골라 주세요. 회차로 추가되고, 답글은 꺼진 상태로 시작해요.
-              </p>
-            </div>
-            <ul className="space-y-3">
-              {seriesRows.map(({ account, options }) => {
-                const chosen = options.find(
-                  (o) => o.id === seriesChoice[account.id],
-                );
-                return (
-                  <li key={account.id} className="space-y-2">
-                    <div className="grid items-center gap-2 sm:grid-cols-[180px_minmax(0,1fr)]">
-                      <span className="flex min-w-0 items-center gap-2 text-sm font-semibold">
-                        <PlatformIcon platform="INSTAGRAM" size={16} />
-                        <span className="truncate">
-                          @{account.display_name ?? "(이름 없음)"}
-                        </span>
-                      </span>
-                      <select
-                        id={`series-choice-${account.id}`}
-                        aria-label={`@${account.display_name ?? ""} 시리즈`}
-                        value={seriesChoice[account.id] ?? ""}
-                        onChange={(e) =>
-                          onChangeSeries(account.id, e.target.value)
-                        }
-                        className={SELECT_CLASS}
-                      >
-                        <option value="">시리즈 아님</option>
-                        {options.map((o) => (
-                          <option key={o.id} value={o.id}>
-                            {o.name} · {o.nextEpisodeNo}화{o.pendingCount > 0 ? ` (예약 ${o.pendingCount}개 다음)` : ""}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    {chosen && chosen.nextEpisodeNo > 1 && (
-                      <label className="flex cursor-pointer items-start gap-2.5 rounded-md bg-surface-2 px-3 py-2 sm:ml-[188px]">
-                        <input
-                          type="checkbox"
-                          id={`series-reply-${account.id}`}
-                          checked={replyChoice[account.id] === true}
-                          onChange={(e) =>
-                            onChangeReply(account.id, e.target.checked)
-                          }
-                          className="mt-0.5 size-4 accent-primary"
-                        />
-                        <span className="min-w-0 text-sm">
-                          올라가면 바로 {chosen.nextEpisodeNo - 1}화 댓글에 답글 달기
-                          <span className="block text-xs text-muted-foreground">
-                            꺼 두면 나중에 시리즈 댓글 자동화에서 켤 수 있어요.
-                          </span>
-                        </span>
-                      </label>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        )}
-
-        {moaSection}
-        {automationSection}
+        {afterSection}
       </StepBody>
       <StepFooter>
         <div className="flex flex-wrap gap-2">

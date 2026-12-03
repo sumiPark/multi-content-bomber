@@ -71,11 +71,13 @@ import type { AutomationView, ProductView, TemplateView } from "./types";
 export type SettingsTarget =
   | { mode: "new"; post: RecentPost; product: ProductView | null }
   | { mode: "edit"; automation: AutomationView; product: ProductView | null }
-  // 콘텐츠 생성 마지막 단계 — 아직 게시물이 없어 저장하지 않고 설정만 돌려준다. 완료를 누르면 발행과 같이 "발행 기다림"으로 만든다.
+  // 콘텐츠 생성 "상품 · 댓글" 단계 — 아직 게시물이 없어 저장하지 않고 설정만 돌려준다. 완료를 누르면 발행과 같이 "발행 기다림"으로 만든다.
   | {
       mode: "wizard";
       config: AutomationConfig | null;
       product: ProductView | null;
+      /** "상품 · 댓글" 단계에서 고른 상품 — 상품 칸에서 이 중에서 고른다(다른 상품 찾기도 된다) */
+      choices?: ProductView[];
       onConfirm: (config: AutomationConfig, product: ProductView | null) => void;
     };
 
@@ -516,7 +518,7 @@ export function SettingsModal({
             )}
           </div>
 
-          <ProductField product={product} onChange={pickProduct} error={errors.product} />
+          <ProductField product={product} onChange={pickProduct} error={errors.product} choices={target.mode === "wizard" ? target.choices : undefined} />
 
           {/* 모아링크 상품 번호 줄 (0069) — 게시물마다 끌 수 있다 */}
           {product && (c.first.on || c.reply.on) && (

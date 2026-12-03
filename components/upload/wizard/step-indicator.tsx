@@ -25,7 +25,7 @@ export function StepIndicator({
   return (
     <nav aria-label="단계" className="min-w-0 lg:sticky lg:top-[76px]">
       <ol className="flex gap-1 overflow-x-auto lg:flex-col">
-        {steps.map((s) => {
+        {steps.map((s, i) => {
           // 지금 단계 뒤라도 들어갔던 단계면 끝낸 단계처럼 보이고 누를 수 있다
           const status =
             s.key === current
@@ -58,7 +58,8 @@ export function StepIndicator({
                     status === "pending" && "border-line-strong",
                   )}
                 >
-                  {status === "done" ? <Check className="size-3" /> : s.key}
+                  {/* 건너뛰는 단계가 있어도 보이는 번호는 1부터 이어진다(key는 내부 번호) */}
+                  {status === "done" ? <Check className="size-3" /> : i + 1}
                 </span>
                 {s.label}
               </button>

@@ -73,8 +73,9 @@ export function parseDraftState(raw: unknown): WizardDraftState | null {
   if (!isRecord(raw)) return null;
   const step = typeof raw.step === "number" ? Math.round(raw.step) : 3;
   return {
-    // 마법사가 4단계가 됐다(미리 보기 + 올릴 시각을 합침, 2026-12-03). 예전 5단계 저장분은 마지막 단계로
-    step: Math.min(4, Math.max(3, step)),
+    // 마법사 5단계: 계정 → 사진 · 영상 → 캡션 → 상품 · 댓글 → 확인 · 올리기(2026-12-03).
+    // 모아링크 · 자동화는 저장하지 않아, 예전 4단계 저장분(확인 · 올리기)은 상품 · 댓글부터 다시 연다
+    step: Math.min(5, Math.max(3, step)),
     accountIds: strArray(raw.accountIds),
     captionMode: raw.captionMode === "manual" ? "manual" : "ai",
     presetId: typeof raw.presetId === "string" ? raw.presetId : "",

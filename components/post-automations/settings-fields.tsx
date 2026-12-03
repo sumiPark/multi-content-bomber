@@ -249,15 +249,18 @@ export function TagInput({
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 상품 칸 — 이름으로 찾아 고른다. 연결 안 함도 된다.
+// choices가 있으면(콘텐츠 생성 "상품 · 댓글" 단계에서 고른 상품) 그중에서 먼저 고르고, 없는 상품은 찾아서 고른다.
 
 export function ProductField({
   product,
   onChange,
   error,
+  choices,
 }: {
   product: ProductView | null;
   onChange: (p: ProductView | null) => void;
   error?: string;
+  choices?: ProductView[];
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<ProductView[] | null>(null);
@@ -287,10 +290,39 @@ export function ProductField({
     }, 300);
   }
 
+  // 고른 상품 중 하나를 골랐으면 아래 줄 없이 버튼만으로 보여 준다
+  const inChoices = !!product && !!choices?.some((c) => c.id === product.id);
   return (
     <div className="flex flex-col gap-1.5">
       <FieldLabel>상품</FieldLabel>
-      <div className="flex flex-wrap items-center gap-2">
+      {choices && choices.length > 0 && (
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="고른 상품">
+          {choices.map((p) => {
+            const on = product?.id === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                aria-pressed={on}
+                onClick={() => onChange(p)}
+                className={cn(
+                  "flex h-10 max-w-[260px] items-center gap-2 rounded-md border px-2 text-left text-sm hover:bg-surface-2",
+                  on && "border-primary bg-brand-soft font-semibold text-primary hover:bg-brand-soft",
+                )}
+              >
+                <Thumb src={p.image} className="h-7 w-7" />
+                <span className="min-w-0 truncate">{p.name}</span>
+              </button>
+            );
+          })}
+          {inChoices && (
+            <Button variant="ghost" size="sm" className="h-10" onClick={() => onChange(null)}>
+              연결 안 함
+            </Button>
+          )}
+        </div>
+      )}
+      <div className={cn("flex flex-wrap items-center gap-2", inChoices && "hidden")}>
         {product ? (
           <>
             <Thumb src={product.image} className="h-9 w-9" />
