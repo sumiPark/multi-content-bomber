@@ -37,6 +37,7 @@ import {
   replyToVideoComment as replyToTikTokComment,
 } from "@/lib/platforms/tiktok-business";
 import { productNumberForAccount } from "@/lib/moa/numbers";
+import { isSoldOutNow, newStockChecker, type StockChecker } from "./stock-check";
 import { RateLimitedError, TokenExpiredError } from "@/lib/platforms/types";
 import type { createServiceClient } from "@/lib/supabase/service";
 import type { Database, Json } from "@/types/database";
@@ -457,7 +458,12 @@ async function releaseWithRetry(service: Service, ev: EventRow, patch: Partial<E
 }
 
 /** 기록 하나를 보낸다. 웹훅(after) · cron · 사람의 "다시 보내기"가 부른다. */
-export async function processEvent(service: Service, eventId: string, opts: { force?: boolean } = {}): Promise<string> {
+export async function processEvent(
+  service: Service,
+  eventId: string,
+  /** stock: 한 실행(cron 회차) 안에서 몰 상태를 같이 기억 — 몰이 실패하면 그 실행에선 다시 묻지 않는다 */
+  opts: { force?: boolean; stock?: StockChecker } = {},
+): Promise<string> {
   const { data: ev } = await service.from("post_automation_events").select("*").eq("id", eventId).maybeSingle();
   if (!ev) return "기록 없음";
   const { data: automation } = await service.from("post_automations").select("*").eq("id", ev.automation_id).maybeSingle();
@@ -499,10 +505,13 @@ export async function processEvent(service: Service, eventId: string, opts: { fo
 
   const product = await loadProduct(service, automation.product_id);
   const notes: string[] = [];
+  const dmDue = ev.dm_status === "PENDING" || (opts.force && ev.dm_status === "UNKNOWN");
+  // DM을 보낼 차례면 저장된 판매 상태 대신 몰에 지금 상태를 묻는다(10분 안에 확인했으면 그 결과, 실패하면 저장된 상태) — 2026-12-03
+  if (product && dmDue) product.soldOut = await isSoldOutNow(service, opts.stock ?? newStockChecker(), product);
 
   // ── DM ──
   let dmJustSent = false;
-  if (ev.dm_status === "PENDING" || (opts.force && ev.dm_status === "UNKNOWN")) {
+  if (dmDue) {
     const expired = ev.commented_at && Date.now() - new Date(ev.commented_at).getTime() > PRIVATE_REPLY_WINDOW_DAYS * DAY_MS;
     if (expired) {
       await service.from("post_automation_events").update({ dm_status: "SKIPPED", skip_reason: "EXPIRED", locked_at: null }).eq("id", ev.id);
@@ -903,6 +912,8 @@ export async function recoverStuckSending(service: Service): Promise<number> {
 
 /** 품절로 멈춘 설정 중 상품이 다시 판매 중인 것을 다시 진행한다. */
 export async function resumeRestockedAutomations(service: Service): Promise<number> {
+  // 멈춘 설정을 모두 보고, 상품이 다시 판매 중인 것만 켠다. 예전엔 순서 없이 50개만 봐서, 품절이 계속인 50개에 가려
+  // 나머지는 재입고돼도 다시 켜지지 않을 수 있었다(2026-12-03).
   const { data: rows } = await service
     .from("post_automations")
     .select("id, product_id, ends_at")
@@ -910,18 +921,19 @@ export async function resumeRestockedAutomations(service: Service): Promise<numb
     .eq("paused_reason", "SOLDOUT")
     .is("deleted_at", null)
     .not("product_id", "is", null)
-    .limit(50);
+    .limit(2000);
   const live = (rows ?? []).filter((r) => !r.ends_at || new Date(r.ends_at).getTime() > Date.now());
   if (!live.length) return 0;
-  const { data: products } = await service
-    .from("products")
-    .select("id")
-    .in("id", [...new Set(live.map((r) => r.product_id!))])
-    .eq("stock_status", "available");
-  const available = new Set((products ?? []).map((p) => p.id));
+  const ids = [...new Set(live.map((r) => r.product_id!))];
+  const available = new Set<string>();
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data: products } = await service.from("products").select("id").in("id", ids.slice(i, i + 100)).eq("stock_status", "available");
+    for (const p of products ?? []) available.add(p.id);
+  }
   let n = 0;
-  for (const r of live) {
-    if (available.has(r.product_id!) && (await resumeAutomation(service, r.id, { fromStatus: "PAUSED", fromReason: "SOLDOUT" }))) n++;
+  // 한 번에 50개까지 켠다(남은 것은 1분 뒤 다음 점검에)
+  for (const r of live.filter((x) => available.has(x.product_id!)).slice(0, 50)) {
+    if (await resumeAutomation(service, r.id, { fromStatus: "PAUSED", fromReason: "SOLDOUT" })) n++;
   }
   return n;
 }

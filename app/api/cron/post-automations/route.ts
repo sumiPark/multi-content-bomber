@@ -6,11 +6,12 @@ import {
   recoverStuckSending,
   resumeRestockedAutomations,
 } from "@/lib/post-automations/server";
+import { newStockChecker, recheckSoldOutPaused } from "@/lib/post-automations/stock-check";
 import { syncAutomationsWithPublish } from "@/lib/post-publish";
 import { createServiceClient } from "@/lib/supabase/service";
 
 // 게시물 댓글 · DM 자동화 (0062) — pg_cron이 1분마다, 할 일이 있을 때만 POST로 부른다.
-//   0. 정리 (0071) — 발행 상태 맞추기 · 보내는 도중 끊긴 기록을 "확인 필요"로 · 재입고된 설정 다시 진행
+//   0. 정리 (0071) — 발행 상태 맞추기 · 보내는 도중 끊긴 기록을 "확인 필요"로 · 품절 멈춤 상품 몰에 다시 확인 · 재입고된 설정 다시 진행
 //   1. 첫 댓글 대기(PENDING) 등록
 //   2. 놓친 댓글 찾기 — 5분 넘게 확인 안 한 켜진 게시물 · "이미 달린 댓글에도" 처음 훑기
 //   3. 미룬 DM · 답글 다시 보내기 (claim_post_automation_events, SKIP LOCKED)
@@ -40,6 +41,7 @@ export async function POST(request: Request) {
   const out = {
     publishSync: [] as string[],
     stuckSending: 0,
+    stockRecheck: { checked: 0, changed: 0 },
     restocked: 0,
     firstComments: [] as string[],
     polled: 0,
@@ -59,6 +61,14 @@ export async function POST(request: Request) {
     out.stuckSending = await recoverStuckSending(service);
   } catch (err) {
     out.errors.push(`끊긴 발송: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200));
+  }
+  // 품절로 멈춘 상품은 몰에 지금 상태를 묻고(최대 20개 · 10분에 한 번) 다시 판매 중이면 바로 아래에서 켠다(2026-12-03).
+  // 몰이 실패하면 이 회차의 DM도 저장된 판매 상태로 판단한다(같은 stock을 쓴다).
+  const stock = newStockChecker();
+  try {
+    out.stockRecheck = await recheckSoldOutPaused(service, stock);
+  } catch (err) {
+    out.errors.push(`품절 확인: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200));
   }
   try {
     out.restocked = await resumeRestockedAutomations(service);
@@ -127,7 +137,7 @@ export async function POST(request: Request) {
         continue;
       }
       try {
-        out.sent.push(await processEvent(service, ev.id));
+        out.sent.push(await processEvent(service, ev.id, { stock }));
       } catch (err) {
         out.sent.push(`오류: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200));
         await service.from("post_automation_events").update({ locked_at: null }).eq("id", ev.id);
