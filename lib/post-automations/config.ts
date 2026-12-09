@@ -20,6 +20,17 @@ export const PERIOD_PRESETS = [7, 14, 30] as const;
 export type AutomationPlatform = "INSTAGRAM" | "YOUTUBE" | "TIKTOK";
 /** DM을 보낼 수 있는 플랫폼 — 유튜브는 DM이 없고, 틱톡은 댓글 단 사람에게 먼저 보내는 API가 없다 */
 export const hasDm = (p: AutomationPlatform) => p === "INSTAGRAM";
+
+/**
+ * 콘텐츠 생성에서 올린 게시물의 실제 캡션 — 발행 워커(worker/processors/publish-processor.ts buildPublishContext)와
+ * 같은 칸을 읽는다: 인스타 · 틱톡은 그 플랫폼 캡션, 유튜브는 제목. 없으면 null.
+ */
+export function postedCaption(aiCaptions: unknown, platform: string): string | null {
+  if (!aiCaptions || typeof aiCaptions !== "object" || Array.isArray(aiCaptions)) return null;
+  const c = aiCaptions as Record<string, { caption?: unknown; title?: unknown } | undefined>;
+  const v = platform === "YOUTUBE" ? c.youtube?.title : platform === "TIKTOK" ? c.tiktok?.caption : c.instagram?.caption;
+  return typeof v === "string" && v.trim() ? v : null;
+}
 export type Preset = "link" | "comment" | "custom";
 export type DmFormat = "button" | "twostep" | "text";
 export type LinkTarget = "product" | "home" | "custom";

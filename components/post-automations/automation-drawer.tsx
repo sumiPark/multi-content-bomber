@@ -197,7 +197,7 @@ export function AutomationDrawer({
         className="fixed inset-y-0 right-0 z-50 flex w-[540px] max-w-full flex-col rounded-l-xl bg-card shadow-[0_8px_24px_rgb(16_24_40/.12),0_2px_6px_rgb(16_24_40/.08)]"
       >
         <div className="flex items-start gap-3 border-b px-5 py-4">
-          <Thumb src={product?.image} />
+          <Thumb src={a.thumbUrl ?? product?.image} />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <PlatformIcon platform={platform} size={16} />

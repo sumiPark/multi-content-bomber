@@ -15,8 +15,9 @@ import type {
 } from "@/components/post-automations/types";
 import { pollErrorAlert } from "@/components/post-automations/types";
 import { getCurrentProfile, getServerSupabase, getSessionUser } from "@/lib/auth";
-import { configSchema, defaultConfig, type AutomationConfig } from "@/lib/post-automations/config";
+import { configSchema, defaultConfig, postedCaption, type AutomationConfig } from "@/lib/post-automations/config";
 import { createServiceClient } from "@/lib/supabase/service";
+import { contentThumbPath } from "@/lib/upload/media-kind";
 
 export const metadata = {
   title: "댓글 · DM 자동화 | MCB",
@@ -28,6 +29,9 @@ const DEFAULT_ACCOUNT_NAME = "fruit_cuma";
 const isDefaultAccount = (name: string | null) => name?.replace(/^@/, "").toLowerCase() === DEFAULT_ACCOUNT_NAME;
 
 const LIVE: AutomationStatus[] = ["ACTIVE", "PAUSED", "WAITING"];
+
+/** 게시물 표지 서명 주소의 유효 시간(초) — 화면을 오래 열어 두어도 사진이 깨지지 않게 1시간 */
+const THUMB_URL_TTL = 3600;
 
 function parseConfigSafe(json: unknown): AutomationConfig {
   const r = configSchema.safeParse(json);
@@ -159,13 +163,38 @@ export default async function Page({ searchParams }: PageProps) {
     }
   }
 
-  const automations: AutomationView[] = rows.map((a) => ({
+  // 콘텐츠 생성에서 켠 자동화 — 게시물 표지 · 캡션은 콘텐츠에서 읽는다(2026-12-09).
+  // 캡션은 예전에 저장하지 않은 것(post_caption 비어 있음)만 대신 쓰고, 표지는 배포 관리와 같은 경로(contentThumbPath)를 쓴다.
+  const contentIds = [...new Set(rows.map((a) => a.content_id).filter((x): x is string => !!x))];
+  const contentById = new Map<string, { aiCaptions: unknown; thumbPath: string | undefined }>();
+  const thumbByPath = new Map<string, string>();
+  if (contentIds.length) {
+    const { data: contentRows } = await supabase
+      .from("contents")
+      .select("id, media_type, media_urls, metadata, ai_captions")
+      .in("id", contentIds);
+    for (const c of contentRows ?? []) {
+      contentById.set(c.id, { aiCaptions: c.ai_captions, thumbPath: contentThumbPath(c) });
+    }
+    const paths = [...new Set([...contentById.values()].map((c) => c.thumbPath).filter((p): p is string => !!p))];
+    if (paths.length) {
+      const { data: signed } = await supabase.storage.from("media").createSignedUrls(paths, THUMB_URL_TTL);
+      for (const s of signed ?? []) {
+        if (s.path && s.signedUrl) thumbByPath.set(s.path, s.signedUrl);
+      }
+    }
+  }
+
+  const automations: AutomationView[] = rows.map((a) => {
+    const content = a.content_id ? contentById.get(a.content_id) : undefined;
+    return {
     id: a.id,
     status: a.status as AutomationStatus,
     pausedReason: (a.paused_reason as PausedReason | null) ?? null,
     platformPostId: a.platform_post_id,
     permalink: a.post_permalink,
-    caption: a.post_caption,
+    caption: a.post_caption ?? (content ? postedCaption(content.aiCaptions, selected.platform) : null),
+    thumbUrl: content?.thumbPath ? (thumbByPath.get(content.thumbPath) ?? null) : null,
     postedAt: a.post_posted_at,
     startsAt: a.starts_at,
     endsAt: a.ends_at,
@@ -182,7 +211,8 @@ export default async function Page({ searchParams }: PageProps) {
     pollErrorAt: a.last_poll_error_at,
     pollAlert: pollErrorAlert({ status: a.status as AutomationStatus, pollError: a.last_poll_error, pollErrorAt: a.last_poll_error_at }),
     stats: stats.get(a.id) ?? emptyStats(),
-  }));
+    };
+  });
 
   return (
     <PostAutomationsPage

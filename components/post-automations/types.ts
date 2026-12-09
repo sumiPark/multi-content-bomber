@@ -34,6 +34,8 @@ export interface AutomationView {
   platformPostId: string | null;
   permalink: string | null;
   caption: string | null;
+  /** 게시물 표지 — 콘텐츠 생성에서 켠 자동화만(콘텐츠 표지 서명 주소). 없으면 상품 사진을 보여 준다 */
+  thumbUrl: string | null;
   postedAt: string | null;
   startsAt: string | null;
   endsAt: string | null;

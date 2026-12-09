@@ -10,7 +10,7 @@
 // 시리즈 회차 기록(recordSeriesEpisode)은 아직 publish-processor 안에 있다. 옮길 때 이 파일로 모은다.
 import type { createServiceClient } from "@/lib/supabase/service";
 import { revealForPublishedJob } from "@/lib/moa/content-links";
-import { periodEnd } from "@/lib/post-automations/config";
+import { periodEnd, postedCaption } from "@/lib/post-automations/config";
 import { parseConfig, postFirstComment } from "@/lib/post-automations/server";
 import type { Json } from "@/types/database";
 
@@ -100,6 +100,17 @@ export async function startAutomationForPost(
     return "틱톡 게시물 번호를 받지 못해 멈춤";
   }
   const cfg = parseConfig(row.config);
+  // 화면 제목에 쓸 캡션 — 콘텐츠의 그 플랫폼 캡션(2026-12-09). 못 읽어도 시작은 그대로 한다.
+  let caption: string | null = null;
+  try {
+    const { data: a } = await service.from("post_automations").select("content_id").eq("id", row.id).maybeSingle();
+    if (a?.content_id) {
+      const { data: c } = await service.from("contents").select("ai_captions").eq("id", a.content_id).maybeSingle();
+      caption = postedCaption(c?.ai_captions, row.platform)?.slice(0, 500) ?? null;
+    }
+  } catch {
+    caption = null;
+  }
   const { data, error } = await service
     .from("post_automations")
     .update({
@@ -108,6 +119,7 @@ export async function startAutomationForPost(
       platform_post_id: post.platformPostId,
       post_permalink: post.platformPostUrl || null,
       post_posted_at: now.toISOString(),
+      ...(caption ? { post_caption: caption } : {}),
       starts_at: now.toISOString(),
       ends_at: periodEnd(cfg, now)?.toISOString() ?? null, // 기간 제한 없음이면 끝나는 때 없음
       first_comment_status: cfg.first.on && cfg.first.text.trim() ? "PENDING" : "NONE",
