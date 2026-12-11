@@ -775,7 +775,7 @@ export function SettingsModal({
                     { value: "all", label: "반응한 댓글 모두에" },
                   ]}
                 />
-                <Hint>{c.reply.when === "dm" ? "DM이 실패하거나 확인되지 않으면 답글을 달지 않아요." : "DM 결과와 상관없이 반응한 댓글에 답글을 달아요."}</Hint>
+                <Hint>DM이 실패하거나 확인되지 않으면 답글을 달지 않아요.</Hint>
               </div>
             )}
             <div className="flex flex-col gap-1.5">

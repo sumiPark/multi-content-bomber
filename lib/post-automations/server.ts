@@ -518,7 +518,7 @@ export async function processEvent(
   if (dmDue) {
     const expired = ev.commented_at && Date.now() - new Date(ev.commented_at).getTime() > PRIVATE_REPLY_WINDOW_DAYS * DAY_MS;
     if (expired) {
-      await service.from("post_automation_events").update({ dm_status: "SKIPPED", skip_reason: "EXPIRED", locked_at: null }).eq("id", ev.id);
+      await service.from("post_automation_events").update({ dm_status: "SKIPPED", skip_reason: "EXPIRED", reply_status: ev.reply_status === "PENDING" ? "SKIPPED" : ev.reply_status, locked_at: null }).eq("id", ev.id);
       return "7일 지남";
     }
     if (product?.soldOut && !cfg.dm.soldout.trim()) {
@@ -561,12 +561,13 @@ export async function processEvent(
         dm_sent_at: nowIso(),
         dm_error: fallback ? notes.join(" · ") : null,
         step2_status: format === "twostep" ? "WAITING" : "NONE",
-        reply_status: cfg.reply.on && effectiveReplyWhen(cfg) === "dm" ? "PENDING" : ev.reply_status,
+        // DM이 간 뒤에 답글을 단다. 앞서 DM 실패 · 결과 모름으로 달지 않은 답글(SKIPPED · NONE)도 이때 다시 — 이미 단 답글은 또 달지 않는다
+        reply_status: cfg.reply.on && (ev.reply_status === "NONE" || ev.reply_status === "SKIPPED") ? "PENDING" : ev.reply_status,
         locked_at: null,
       }).eq("id", ev.id);
     } else if (out.unknown) {
       await service.from("post_automation_events").update({
-        dm_status: "UNKNOWN", dm_format: format, dm_error: `인스타에서 응답이 끊겨 DM이 갔는지 확인되지 않았어요. (${out.error})`, locked_at: null,
+        dm_status: "UNKNOWN", dm_format: format, dm_error: `인스타에서 응답이 끊겨 DM이 갔는지 확인되지 않았어요. (${out.error})`, reply_status: ev.reply_status === "PENDING" ? "NONE" : ev.reply_status, locked_at: null,
       }).eq("id", ev.id);
       return "DM 결과 모름";
     } else {
@@ -576,6 +577,7 @@ export async function processEvent(
         await service.from("post_automation_events").update({
           dm_status: retry ? "PENDING" : "FAILED",
           dm_error: e.kind === "BLOCKED" ? "인스타가 활동을 잠시 제한했어요." : "인스타 호출 한도에 걸렸어요.",
+          reply_status: !retry && ev.reply_status === "PENDING" ? "SKIPPED" : ev.reply_status,
           next_attempt_at: new Date(Date.now() + (e.kind === "BLOCKED" ? 6 * 60 : 15) * 60_000).toISOString(),
           locked_at: null,
         }).eq("id", ev.id);
@@ -588,14 +590,28 @@ export async function processEvent(
         return "계정 연결 끊김 — 멈춤";
       }
       await service.from("post_automation_events").update({
-        dm_status: "FAILED", dm_format: format, dm_error: dmErrorText(e), reply_status: ev.reply_status === "PENDING" && effectiveReplyWhen(cfg) === "dm" ? "SKIPPED" : ev.reply_status, locked_at: null,
+        dm_status: "FAILED", dm_format: format, dm_error: dmErrorText(e), reply_status: ev.reply_status === "PENDING" ? "SKIPPED" : ev.reply_status, locked_at: null,
       }).eq("id", ev.id);
       return `DM 실패: ${e.message}`;
     }
   }
 
   // ── 답글 ──
-  const { data: fresh } = await service.from("post_automation_events").select("reply_status, attempts").eq("id", ev.id).maybeSingle();
+  const { data: fresh } = await service.from("post_automation_events").select("dm_status, reply_status, attempts").eq("id", ev.id).maybeSingle();
+  // DM도 보내는 댓글이면 DM이 간 것을 확인한 뒤에만 답글을 단다 — DM이 실패했는데 "보내 드렸어요" 답글이 달리지 않게(2026-12-11).
+  // 답글 대상이 "반응한 댓글 모두에"여도 같다. DM을 보내지 않는 설정(NONE — DM 꺼짐 · 유튜브 · 틱톡)은 해당 없다.
+  if (fresh?.reply_status === "PENDING" && fresh.dm_status !== "NONE" && fresh.dm_status !== "SENT") {
+    // 다른 실행이 DM을 보내는 중 — 그 결과에 맡긴다
+    if (fresh.dm_status === "PENDING" || fresh.dm_status === "SENDING") {
+      await releaseWithRetry(service, ev, {}, new Date(Date.now() + 60_000).toISOString());
+      return "DM 보내는 중 — 답글 미룸";
+    }
+    // 결과 모름(UNKNOWN)은 보류(NONE, 사람이 확인하면 단다), 실패 · 건너뜀은 달지 않는다
+    await service.from("post_automation_events")
+      .update({ reply_status: fresh.dm_status === "UNKNOWN" ? "NONE" : "SKIPPED", locked_at: null })
+      .eq("id", ev.id).eq("reply_status", "PENDING");
+    return "DM을 보내지 못해 답글을 달지 않음";
+  }
   if (fresh?.reply_status === "PENDING") {
     const claim = await service.from("post_automation_events").update({ reply_status: "SENDING" }).eq("id", ev.id).eq("reply_status", "PENDING").select("id");
     if (claim.data?.length) {

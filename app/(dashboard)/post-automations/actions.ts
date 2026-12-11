@@ -592,7 +592,7 @@ export async function resolveUnknownEvent(eventId: string, how: "MARKED_SENT" | 
   if (how === "MARKED_SENT") {
     const { data: a } = await service.from("post_automations").select("config").eq("id", ev.automation_id).maybeSingle();
     const cfg = a ? parseConfig(a.config) : null;
-    const replyAfterDm = !!cfg && cfg.reply.on && cfg.dm.on && cfg.reply.when === "dm" && ev.reply_status === "NONE";
+    const replyAfterDm = !!cfg && cfg.reply.on && cfg.dm.on && ev.reply_status === "NONE";
     await service
       .from("post_automation_events")
       .update({
