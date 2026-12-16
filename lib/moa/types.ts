@@ -181,6 +181,9 @@ export const blockDataSchema = z
     style: z.enum(LINK_STYLES).optional(),
     // GROUP — 방문자 화면에 그룹 이름을 보일지 (0066)
     showTitle: z.boolean().optional(),
+    // GROUP — 자동으로 넣을 카테고리 "몰:카테고리 번호" (2026-12-16, lib/moa/categories.ts). 콘텐츠 생성으로 공개하는
+    // 이 카테고리 상품은 "최근 소개한 상품" 대신 이 그룹 맨 위에 들어간다
+    autoCategories: z.array(z.string().regex(/^(cuma|cm|ru):\d+$/)).max(20).optional(),
     // DIVIDER 선 모양 (0066)
     line: z.enum(DIVIDER_LINES).optional(),
     // 스티커 — LINK · PRODUCT · BANNER (0066)

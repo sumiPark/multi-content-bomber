@@ -1,6 +1,7 @@
 import type { createServiceClient } from "@/lib/supabase/service";
 import type { Database } from "@/types/database";
 import type { Json } from "@/types/database";
+import { loadCategoryGroups, pickCategoryGroup, productCategoryKeys } from "./categories";
 import { recordHistory } from "./history";
 import { isShopCode, refreshProductStatuses, type ProductRef } from "./stock";
 import { parseVideoLink } from "./types";
@@ -9,6 +10,8 @@ import { parseVideoLink } from "./types";
 //
 //   공개 시점  POSTED 게시되면(기본) · NOW 지금 바로 · AT 정한 시각(그때까지 게시가 안 끝났으면 게시된 뒤)
 //   공개       같은 상품 카드가 구역에 있으면 다시 켜고(관리자가 꺼 둔 카드도) 맨 위로, 없으면 새로 만든다
+//   카테고리   상품 카테고리를 고른 켜진 그룹이 있으면 "최근 소개한 상품" 대신 그 그룹 맨 위에만 넣는다(2026-12-16,
+//              categories.ts). 같은 상품 카드가 그 그룹에 있으면 다시 켜고 맨 위로.
 //   취소       그 계정 게시 작업이 취소 · 삭제되면 공개하지 않는다
 //   영상 링크  게시가 끝나면 그 게시 주소를 카드 영상 링크(data.videoUrl)로 채운다(0068, attachVideos)
 //
@@ -55,55 +58,24 @@ export async function applyLinks(service: Service, links: LinkRow[], deadline = 
     );
     const base = Date.now();
     let changed = false;
-    for (const [i, l] of list.entries()) {
+    // 카테고리 그룹 (2026-12-16) — 맞는 그룹이 있는 상품은 그 그룹 맨 위에만. 못 읽으면 기존처럼 "최근 소개한 상품".
+    const groups = await loadCategoryGroups(service, [pageId])
+      .then((m) => m.get(pageId) ?? [])
+      .catch((err) => {
+        console.error(`[moa] 카테고리 그룹을 조회하지 못해 최근 소개한 상품에 공개 (page=${pageId}):`, err instanceof Error ? err.message : err);
+        return [];
+      });
+    const categoryKeys =
+      groups.length > 0
+        ? await productCategoryKeys(service, list.map((l) => ({ shop: l.shop_code, id: l.shop_product_id }))).catch(() => new Map<string, string[]>())
+        : new Map<string, string[]>();
+    // 그룹 맨 위로 넣을 때는 하나씩 위에 쌓이므로 마법사 순서의 뒤에서부터 넣어야 sort 0이 맨 위에 온다
+    const order = [...list.entries()].reverse();
+    for (const [i, l] of order) {
       try {
         const surfacedAt = new Date(base - i * 1000).toISOString();
-        const { data: existing } = await service
-          .from("moa_blocks")
-          .select("id")
-          .eq("page_id", pageId)
-          .eq("kind", "PRODUCT")
-          .eq("in_auto_section", true)
-          .eq("shop_code", l.shop_code)
-          .eq("shop_product_id", l.shop_product_id)
-          .is("deleted_at", null)
-          .order("surfaced_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        let blockId: string;
-        if (existing) {
-          // 관리자가 꺼 둔 카드도 사람이 다시 연결했으니 켠다(2026-11-29 사용자 결정)
-          const { error } = await service
-            .from("moa_blocks")
-            .update({
-              enabled: true,
-              reenable_on_restock: false,
-              surfaced_at: surfacedAt,
-              source: "CONTENT",
-              ...(l.intro ? { subtitle: l.intro } : {}),
-            })
-            .eq("id", existing.id);
-          if (error) throw new Error(error.message);
-          blockId = existing.id;
-        } else {
-          const { data: created, error } = await service
-            .from("moa_blocks")
-            .insert({
-              page_id: pageId,
-              organization_id: l.organization_id,
-              kind: "PRODUCT",
-              in_auto_section: true,
-              source: "CONTENT",
-              shop_code: l.shop_code,
-              shop_product_id: l.shop_product_id,
-              subtitle: l.intro,
-              surfaced_at: surfacedAt,
-            })
-            .select("id")
-            .single();
-          if (error || !created) throw new Error(error?.message ?? "카드를 만들지 못했어요");
-          blockId = created.id;
-        }
+        const group = pickCategoryGroup(categoryKeys.get(`${l.shop_code}:${l.shop_product_id}`), groups);
+        const blockId = group ? await placeInGroup(service, l, group.id, surfacedAt) : await placeInAutoSection(service, l, surfacedAt);
         await service
           .from("moa_content_links")
           .update({ status: "DONE", block_id: blockId, done_at: new Date().toISOString(), attempts: l.attempts + 1, last_error: null })
@@ -134,6 +106,122 @@ export async function applyLinks(service: Service, links: LinkRow[], deadline = 
     await refreshProductStatuses(service, refs, Math.min(deadline, Date.now() + 10_000)).catch(() => null);
   }
   return result;
+}
+
+/** "최근 소개한 상품" 구역에 공개 — 같은 상품 카드가 있으면 다시 켜고 맨 위로, 없으면 새로 만든다. 카드 id를 돌려준다. */
+async function placeInAutoSection(service: Service, l: LinkRow, surfacedAt: string): Promise<string> {
+  const { data: existing } = await service
+    .from("moa_blocks")
+    .select("id")
+    .eq("page_id", l.page_id)
+    .eq("kind", "PRODUCT")
+    .eq("in_auto_section", true)
+    .eq("shop_code", l.shop_code)
+    .eq("shop_product_id", l.shop_product_id)
+    .is("deleted_at", null)
+    .order("surfaced_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (existing) {
+    // 관리자가 꺼 둔 카드도 사람이 다시 연결했으니 켠다(2026-11-29 사용자 결정)
+    const { error } = await service
+      .from("moa_blocks")
+      .update({
+        enabled: true,
+        reenable_on_restock: false,
+        surfaced_at: surfacedAt,
+        source: "CONTENT",
+        ...(l.intro ? { subtitle: l.intro } : {}),
+      })
+      .eq("id", existing.id);
+    if (error) throw new Error(error.message);
+    return existing.id;
+  }
+  const { data: created, error } = await service
+    .from("moa_blocks")
+    .insert({
+      page_id: l.page_id,
+      organization_id: l.organization_id,
+      kind: "PRODUCT",
+      in_auto_section: true,
+      source: "CONTENT",
+      shop_code: l.shop_code,
+      shop_product_id: l.shop_product_id,
+      subtitle: l.intro,
+      surfaced_at: surfacedAt,
+    })
+    .select("id")
+    .single();
+  if (error || !created) throw new Error(error?.message ?? "카드를 만들지 못했어요");
+  return created.id;
+}
+
+/**
+ * 카테고리 그룹에 공개 (2026-12-16) — 그룹 맨 위(안의 블록 중 가장 작은 순서값보다 앞)에 넣는다.
+ * 같은 상품 카드가 그 그룹에 있으면 새로 만들지 않고 다시 켜서 맨 위로 올린다("최근 소개한 상품"과 같은 규칙).
+ * 다른 곳(최근 소개한 상품 · 다른 그룹 · 메인 목록)에 있는 같은 상품 카드는 건드리지 않는다.
+ */
+async function placeInGroup(service: Service, l: LinkRow, groupId: string, surfacedAt: string): Promise<string> {
+  const [{ data: existing }, { data: first }] = await Promise.all([
+    service
+      .from("moa_blocks")
+      .select("id")
+      .eq("page_id", l.page_id)
+      .eq("group_id", groupId)
+      .eq("kind", "PRODUCT")
+      .eq("in_auto_section", false)
+      .eq("shop_code", l.shop_code)
+      .eq("shop_product_id", l.shop_product_id)
+      .is("deleted_at", null)
+      .order("position", { ascending: true })
+      .limit(1)
+      .maybeSingle(),
+    service
+      .from("moa_blocks")
+      .select("position")
+      .eq("page_id", l.page_id)
+      .eq("group_id", groupId)
+      .is("deleted_at", null)
+      .order("position", { ascending: true })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+  // 그룹 안 순서는 그룹 안 블록끼리만 비교한다(byPosition) — 맨 위 블록보다 작으면 된다
+  const top = (first?.position ?? 20) - 10;
+  if (existing) {
+    const { error } = await service
+      .from("moa_blocks")
+      .update({
+        enabled: true,
+        reenable_on_restock: false,
+        position: top,
+        surfaced_at: surfacedAt,
+        source: "CONTENT",
+        ...(l.intro ? { subtitle: l.intro } : {}),
+      })
+      .eq("id", existing.id);
+    if (error) throw new Error(error.message);
+    return existing.id;
+  }
+  const { data: created, error } = await service
+    .from("moa_blocks")
+    .insert({
+      page_id: l.page_id,
+      organization_id: l.organization_id,
+      kind: "PRODUCT",
+      in_auto_section: false,
+      group_id: groupId,
+      position: top,
+      source: "CONTENT",
+      shop_code: l.shop_code,
+      shop_product_id: l.shop_product_id,
+      subtitle: l.intro,
+      surfaced_at: surfacedAt,
+    })
+    .select("id")
+    .single();
+  if (error || !created) throw new Error(error?.message ?? "카드를 만들지 못했어요");
+  return created.id;
 }
 
 /** 발행 성공 직후 — 이 계정 게시가 끝났음을 기록하고 공개할 차례인 카드를 공개한다(발행 워커). */

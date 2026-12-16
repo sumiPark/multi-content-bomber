@@ -1,14 +1,15 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { Plus, Search, Trash2 } from "lucide-react";
-import { addBlock, searchMoaProducts, updateBlock, type BlockFieldsInput, type ProductHit } from "@/app/(dashboard)/moa/actions";
+import { addBlock, listMoaCategoryOptions, searchMoaProducts, updateBlock, type BlockFieldsInput, type ProductHit } from "@/app/(dashboard)/moa/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Segmented } from "@/components/ui/segmented";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import type { CategoryOption } from "@/lib/moa/categories";
 import { SHOPS } from "@/lib/products/shops";
 import {
   BLOCK_KIND_LABEL,
@@ -105,6 +106,7 @@ export function BlockForm({
   const [linkStyle, setLinkStyle] = useState<LinkStyle>(edit ? linkStyleOf(edit) : "simple");
   const [groupId, setGroupId] = useState<string>((edit ? edit.groupId : target.mode === "add" ? target.groupId : null) ?? "");
   const [showTitle, setShowTitle] = useState(edit?.data.showTitle ?? false);
+  const [autoCategories, setAutoCategories] = useState<string[]>(edit?.data.autoCategories ?? []);
   const [line, setLine] = useState<DividerLine>(edit?.data.line ?? "solid");
   const [stickers, setStickers] = useState<Sticker[]>(edit?.data.stickers ?? []);
   const [items, setItems] = useState<SocialItem[]>(edit?.data.items ?? [{ type: "instagram", url: "" }]);
@@ -151,7 +153,7 @@ export function BlockForm({
           ? { videoUrl: videoUrl.trim() || undefined, videoAuto: videoUrl.trim() && videoUrl.trim() === edit?.data.videoUrl ? edit?.data.videoAuto : undefined }
           : {}),
         ...(kind === "LINK" ? { style: linkStyle } : {}),
-        ...(kind === "GROUP" ? { showTitle } : {}),
+        ...(kind === "GROUP" ? { showTitle, autoCategories: autoCategories.length > 0 ? autoCategories : undefined } : {}),
         ...(kind === "DIVIDER" ? { line } : {}),
         ...(STICKER_KINDS.includes(kind) ? { stickers: stickers.length > 0 ? stickers : undefined } : {}),
         ...(kind === "AUTO_SECTION" || kind === "GROUP" ? { layout } : {}),
@@ -317,6 +319,7 @@ export function BlockForm({
             </span>
           </label>
           <LayoutPicker value={layout} onChange={setLayout} hint="2칸 · 3칸이면 상품 카드만 나란히 놓이고, 링크 · 배너 같은 다른 블록은 한 줄을 다 써요." />
+          <CategoryPicker value={autoCategories} onChange={setAutoCategories} />
           <p className="text-xs text-muted-foreground">그룹을 끄거나 공개 기간 밖이면 안에 든 블록이 모두 안 보여요. 블록마다 켜고 끈 값은 그대로 남아요.</p>
         </>
       )}
@@ -657,6 +660,75 @@ function ProductPicker({ label = "상품", picked, onPick }: { label?: string; p
             </li>
           ))}
         </ul>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 자동으로 넣을 카테고리 (2026-12-16, lib/moa/categories.ts) — 콘텐츠 생성으로 공개하는 상품 중
+ * 고른 카테고리(하위 카테고리 포함) 상품은 "최근 소개한 상품" 대신 이 그룹 맨 위에 들어간다.
+ */
+function CategoryPicker({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const [options, setOptions] = useState<CategoryOption[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void listMoaCategoryOptions().then((res) => {
+      if (!alive) return;
+      if (res.ok) setOptions(res.options);
+      else setError(res.error);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const shops = [...new Set((options ?? []).map((o) => o.shopName))];
+  // 몰에서 없어진 카테고리를 골라 둔 경우 — 목록에 없어도 값은 남기고 알린다
+  const missing = options ? value.filter((v) => !options.some((o) => o.key === v)) : [];
+  const toggle = (key: string, on: boolean) => onChange(on ? [...value, key] : value.filter((v) => v !== key));
+
+  return (
+    <div className="space-y-1.5">
+      <p className="text-sm font-medium">자동으로 넣을 카테고리 (선택)</p>
+      <p className="text-xs text-muted-foreground">
+        콘텐츠 생성으로 올린 상품 중 고른 카테고리(하위 카테고리 포함) 상품은 최근 소개한 상품 대신 이 그룹 맨 위에 들어가요. 여러 그룹이 같은 카테고리를 고르면 페이지에서 위에 있는 그룹에 들어가요.
+      </p>
+      {error ? (
+        <p className="text-xs text-risk">{error}</p>
+      ) : !options ? (
+        <p className="text-xs text-muted-foreground">카테고리를 불러오는 중…</p>
+      ) : (
+        <div className="space-y-2 rounded-md border p-3">
+          {shops.map((shop) => (
+            <div key={shop} className="space-y-1">
+              <p className="text-xs font-semibold text-ink-2">{shop}</p>
+              <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                {options
+                  .filter((o) => o.shopName === shop)
+                  .map((o) => (
+                    <label key={o.key} className="flex items-center gap-1.5 text-sm">
+                      <input
+                        type="checkbox"
+                        className="size-4 accent-primary"
+                        checked={value.includes(o.key)}
+                        onChange={(e) => toggle(o.key, e.target.checked)}
+                      />
+                      {o.name}
+                    </label>
+                  ))}
+              </div>
+            </div>
+          ))}
+          {missing.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              지금은 몰에 없는 카테고리 {missing.length}개가 골라져 있어요.{" "}
+              <button type="button" className="font-medium text-primary hover:underline" onClick={() => onChange(value.filter((v) => !missing.includes(v)))}>
+                빼기
+              </button>
+            </p>
+          )}
+        </div>
       )}
     </div>
   );

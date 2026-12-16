@@ -4,6 +4,7 @@ import { revalidatePath, updateTag } from "next/cache";
 import { z } from "zod";
 import { MOA_CACHE_TAG } from "@/lib/moa/public";
 import { normalizeSlug, slugProblem } from "@/lib/moa/slug";
+import { loadCategoryOptions, productCategoryKeys, type CategoryOption } from "@/lib/moa/categories";
 import { applyLinks } from "@/lib/moa/content-links";
 import { PAGE_RESTORE_FIELDS, recordHistory, type Snapshot } from "@/lib/moa/history";
 import { checkLinksOfPage } from "@/lib/moa/link-check";
@@ -377,7 +378,11 @@ function blockColumns(kind: MoaBlockKind, f: z.output<typeof blockFieldsSchema>)
       break;
     case "GROUP":
       if (!f.title) return { error: "그룹 이름을 넣어 주세요." };
-      data = { showTitle: !!f.data.showTitle, layout: f.data.layout ?? "list" };
+      data = {
+        showTitle: !!f.data.showTitle,
+        layout: f.data.layout ?? "list",
+        ...(f.data.autoCategories?.length ? { autoCategories: [...new Set(f.data.autoCategories)] } : {}),
+      };
       break;
     case "VIDEO":
       if (!parseYoutube(url)) return { error: "유튜브 영상 · 쇼츠 주소를 넣어 주세요." };
@@ -1144,6 +1149,14 @@ export interface ProductHit {
   /** 판매 중 · 품절 등 (관리 화면 표시용) */
   statusLabel: string;
   onSale: boolean;
+  /** 카테고리 키(자기 + 부모들, 2026-12-16) — 콘텐츠 생성에서 들어갈 그룹 미리 보기. 수집하지 않은 상품은 빈 배열 */
+  categoryKeys: string[];
+}
+
+/** 검색 결과에 카테고리 키를 채운다 — 못 읽으면 빈 배열(미리 보기만 빠지고 공개는 공개할 때 다시 계산) */
+async function withCategories(service: ReturnType<typeof createServiceClient>, hits: Omit<ProductHit, "categoryKeys">[]): Promise<ProductHit[]> {
+  const keys = await productCategoryKeys(service, hits.map((h) => ({ shop: h.shop, id: h.productId }))).catch(() => new Map<string, string[]>());
+  return hits.map((h) => ({ ...h, categoryKeys: keys.get(`${h.shop}:${h.productId}`) ?? [] }));
 }
 
 const STOCK_LABEL: Record<string, string> = {
@@ -1164,6 +1177,17 @@ export async function reloadMoaWizardPages(): Promise<ActionResult<{ pages: Reco
   }
 }
 
+/** 그룹 고치기 창의 "자동으로 넣을 카테고리" 고르기 칸 (2026-12-16) */
+export async function listMoaCategoryOptions(): Promise<ActionResult<{ options: CategoryOption[] }>> {
+  const auth = await authorize();
+  if ("error" in auth) return { ok: false, error: auth.error };
+  try {
+    return { ok: true, options: await loadCategoryOptions(createServiceClient()) };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
 export async function searchMoaProducts(input: { query: string }): Promise<ActionResult<{ hits: ProductHit[] }>> {
   const auth = await authorize();
   if ("error" in auth) return { ok: false, error: auth.error };
@@ -1177,7 +1201,7 @@ export async function searchMoaProducts(input: { query: string }): Promise<Actio
         const onSale = p.landingStatus === "on_sale";
         return {
           ok: true,
-          hits: [
+          hits: await withCategories(createServiceClient(), [
             {
               shop: byUrl.shop,
               shopName: SHOPS[byUrl.shop].name,
@@ -1188,7 +1212,7 @@ export async function searchMoaProducts(input: { query: string }): Promise<Actio
               statusLabel: onSale ? (p.hiddenInList ? "판매 중 · 목록 비노출" : "판매 중") : landingLabel(p.landingStatus),
               onSale,
             },
-          ],
+          ]),
         };
       } catch (err) {
         if (err instanceof ShopApiError && (err.status === 400 || err.status === 404)) return { ok: false, error: "몰에 없는 상품 주소예요." };
@@ -1227,7 +1251,7 @@ export async function searchMoaProducts(input: { query: string }): Promise<Actio
       );
     }
 
-    const hits: ProductHit[] = [];
+    const hits: Omit<ProductHit, "categoryKeys">[] = [];
     for (const p of rows) {
       const base = {
         shop: p.shop_code as ShopCode,
@@ -1255,7 +1279,7 @@ export async function searchMoaProducts(input: { query: string }): Promise<Actio
     }
     // 판매 중을 먼저
     hits.sort((a, b) => Number(b.onSale) - Number(a.onSale));
-    return { ok: true, hits };
+    return { ok: true, hits: await withCategories(service, hits) };
   } catch (err) {
     return fail(err);
   }

@@ -71,6 +71,8 @@ export interface MoaPendingLink {
   /** 이 계정 게시가 끝났는지 */
   posted: boolean;
   lastError: string | null;
+  /** 카테고리가 맞아 공개되면 들어갈 그룹 이름 (2026-12-16) — 없으면 이 구역 */
+  groupTitle: string | null;
 }
 
 function shortTime(iso: string): string {
@@ -679,7 +681,8 @@ export function BlockList({
                                   )}
                                 </div>
                                 <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                                  {l.contentTitle ? `“${l.contentTitle}” 콘텐츠 · ` : ""}아직 방문자에게 안 보여요
+                                  {l.contentTitle ? `“${l.contentTitle}” 콘텐츠 · ` : ""}
+                                  {l.groupTitle ? `공개되면 ‘${l.groupTitle}’ 그룹 맨 위에 들어가요 · ` : ""}아직 방문자에게 안 보여요
                                   {l.lastError ? ` · 마지막 시도 실패: ${l.lastError}` : ""}
                                 </p>
                               </div>

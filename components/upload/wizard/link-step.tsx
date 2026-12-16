@@ -14,7 +14,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { defaultConfig, validateConfig, type AutomationConfig, type AutomationPlatform } from "@/lib/post-automations/config";
 import { cn } from "@/lib/utils";
 import type { WizardAutomation, WizardAutomations } from "./automation-box";
-import { ProductPickModal, type MoaLinkState, type MoaWizardPage } from "./moa-link-box";
+import { moaPlacement, ProductPickModal, type MoaLinkState, type MoaWizardPage } from "./moa-link-box";
 
 // 콘텐츠 생성 "상품 · 댓글" 단계 (DESIGN.md 7장 2026-12-03, 시안 local/design-mockups-v2/14-upload-last-step.html A안).
 // ① 소개하는 상품 — 한 번만 고르고 모아링크 카드와 DM 링크에 같이 쓴다(맨 위 상품 = DM 링크)
@@ -345,7 +345,7 @@ export function LinkStep({
                             page={page}
                             on={moaOn(a)}
                             hasProducts={moa.products.length > 0}
-                            offHere={page ? moa.products.filter((p) => page.offProducts.includes(keyOf(p))).length : 0}
+                            placement={page ? moaPlacement(moa.products, page) : null}
                             disabled={disabled}
                             onToggle={(on) =>
                               setMoa({ offAccounts: on ? moa.offAccounts.filter((id) => id !== a.id) : [...moa.offAccounts, a.id] })
@@ -485,7 +485,7 @@ function MoaCell({
   page,
   on,
   hasProducts,
-  offHere,
+  placement,
   disabled,
   onToggle,
   onReload,
@@ -495,7 +495,8 @@ function MoaCell({
   page: MoaWizardPage | undefined;
   on: boolean;
   hasProducts: boolean;
-  offHere: number;
+  /** 고른 상품이 들어갈 곳 (2026-12-16 카테고리 그룹) */
+  placement: ReturnType<typeof moaPlacement> | null;
   disabled?: boolean;
   onToggle: (on: boolean) => void;
   /** 새 탭에서 페이지를 만든 뒤 목록 다시 읽기 */
@@ -535,7 +536,16 @@ function MoaCell({
       <span className="text-xs break-all text-muted-foreground">
         {hasProducts ? `moa.cuma.co.kr/${page.slug}` : "상품 없음"}
       </span>
-      {on && hasProducts && offHere > 0 && <span className="text-xs text-primary">꺼 둔 카드 다시 켜기</span>}
+      {on && hasProducts && placement && placement.groups.length > 0 && (
+        <span className="text-xs text-muted-foreground">
+          {[
+            ...placement.groups.map((g) => `‘${g.title}’ 그룹 ${g.count}개`),
+            ...(placement.recent > 0 ? [`최근 소개한 상품 ${placement.recent}개`] : []),
+            ...(placement.unknown > 0 ? [`카테고리 확인 전 ${placement.unknown}개`] : []),
+          ].join(" · ")}
+        </span>
+      )}
+      {on && hasProducts && (placement?.off ?? 0) > 0 && <span className="text-xs text-primary">꺼 둔 카드 다시 켜기</span>}
     </div>
   );
 }

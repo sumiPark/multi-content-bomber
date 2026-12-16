@@ -7,6 +7,7 @@ import { searchMoaProducts, type ProductHit } from "@/app/(dashboard)/moa/action
 import { Modal } from "@/components/moa/modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { pickCategoryGroup } from "@/lib/moa/categories";
 import type { MoaWizardPage } from "@/lib/moa/wizard-pages";
 import { SHOP_CODES, type ShopCode } from "@/lib/products/shops";
 import { cn } from "@/lib/utils";
@@ -26,6 +27,8 @@ export interface MoaLinkProduct {
   statusLabel: string;
   onSale: boolean;
   intro: string;
+  /** 카테고리 키 (2026-12-16) — 들어갈 그룹 미리 보기. 예전 임시 저장분에는 없다 */
+  categoryKeys?: string[];
 }
 
 export interface MoaLinkState {
@@ -51,6 +54,7 @@ const moaLinkSchema = z.object({
         statusLabel: z.string(),
         onSale: z.boolean(),
         intro: z.string().max(300),
+        categoryKeys: z.array(z.string()).max(10).optional(),
       }),
     )
     .max(10),
@@ -69,6 +73,30 @@ export interface MoaAccount {
   id: string;
   platform: "YOUTUBE" | "INSTAGRAM" | "TIKTOK" | "THREADS";
   display_name: string | null;
+}
+
+/**
+ * 고른 상품이 이 페이지 어디에 들어갈지 (2026-12-16, lib/moa/categories.ts) — 공개할 때와 같은 규칙.
+ *   groups: 카테고리가 맞아 들어갈 그룹별 개수(페이지 위에서부터), recent: "최근 소개한 상품"에 들어갈 개수,
+ *   unknown: 카테고리를 모르는 상품(예전 임시 저장분) 수, off: 들어갈 곳에 관리자가 꺼 둔 같은 상품 카드 수(다시 켜진다)
+ */
+export function moaPlacement(products: MoaLinkProduct[], page: MoaWizardPage) {
+  const groups = new Map<string, { title: string; count: number }>();
+  let recent = 0;
+  let unknown = 0;
+  let off = 0;
+  for (const p of products) {
+    const key = `${p.shop}:${p.productId}`;
+    if (page.categoryGroups.length > 0 && !p.categoryKeys) {
+      unknown++;
+      continue;
+    }
+    const g = pickCategoryGroup(p.categoryKeys, page.categoryGroups);
+    if (g) groups.set(g.id, { title: g.title, count: (groups.get(g.id)?.count ?? 0) + 1 });
+    else recent++;
+    if (page.offProducts.includes(g ? `${g.id}/${key}` : key)) off++;
+  }
+  return { groups: [...groups.values()], recent, unknown, off };
 }
 
 /** 모아링크에 올릴 계정 — 고른 계정 중 페이지가 있고 스위치를 켠 것 */
@@ -114,7 +142,7 @@ export function ProductPickModal({
     if (draft.length >= 10) return setError("상품은 10개까지 고를 수 있어요.");
     setDraft([
       ...draft,
-      { shop: h.shop, productId: h.productId, name: h.name, image: h.image, price: h.price, statusLabel: h.statusLabel, onSale: h.onSale, intro: "" },
+      { shop: h.shop, productId: h.productId, name: h.name, image: h.image, price: h.price, statusLabel: h.statusLabel, onSale: h.onSale, intro: "", categoryKeys: h.categoryKeys },
     ]);
   };
 

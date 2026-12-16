@@ -4,6 +4,7 @@ import { MoaEditor, type MoaStatsView } from "@/components/moa/moa-editor";
 import type { MoaHistoryEntry } from "@/components/moa/moa-history";
 import { getCurrentProfile, getServerSupabase, getSessionUser } from "@/lib/auth";
 import type { MoaPendingLink } from "@/components/moa/block-list";
+import { loadCategoryGroups, pickCategoryGroup, productCategoryKeys } from "@/lib/moa/categories";
 import { loadPageView, loadStatusMap, productKey } from "@/lib/moa/load";
 import { profileLinkUrl, publicUrl } from "@/lib/moa/slug";
 import { pageDetailStats, pageTotals, rangeStart, rollupToday } from "@/lib/moa/stats";
@@ -33,12 +34,19 @@ async function loadContentLinks(service: Service, pageId: string) {
     .order("created_at", { ascending: false })
     .limit(200);
   const linkContentIds = [...new Set((linkRows ?? []).map((l) => l.content_id))];
-  const [{ data: linkContents }, linkStatus] = await Promise.all([
+  const pendingRows = (linkRows ?? []).filter((l) => l.status === "PENDING");
+  const [{ data: linkContents }, linkStatus, groups] = await Promise.all([
     linkContentIds.length
       ? service.from("contents").select("id, internal_title, created_at").in("id", linkContentIds)
       : Promise.resolve({ data: [] as { id: string; internal_title: string | null; created_at: string }[] }),
-    loadStatusMap(service, (linkRows ?? []).filter((l) => l.status === "PENDING")),
+    loadStatusMap(service, pendingRows),
+    // 카테고리 그룹 (2026-12-16) — 공개 대기 카드가 들어갈 그룹을 미리 보여 준다(공개할 때 다시 계산)
+    loadCategoryGroups(service, [pageId]).then((m) => m.get(pageId) ?? []).catch(() => []),
   ]);
+  const categoryKeys =
+    groups.length > 0 && pendingRows.length > 0
+      ? await productCategoryKeys(service, pendingRows.map((l) => ({ shop: l.shop_code, id: l.shop_product_id }))).catch(() => new Map<string, string[]>())
+      : new Map<string, string[]>();
   const contentTitle = new Map((linkContents ?? []).map((c) => [c.id, c.internal_title?.trim() || "이름 없는 콘텐츠"]));
   const blockContent: Record<string, string> = {};
   for (const l of linkRows ?? []) {
@@ -59,6 +67,7 @@ async function loadContentLinks(service: Service, pageId: string) {
         revealAt: l.reveal_at,
         posted: !!l.posted_at,
         lastError: l.last_error,
+        groupTitle: pickCategoryGroup(categoryKeys.get(productKey(l.shop_code, l.shop_product_id)), groups)?.title ?? null,
       };
     });
   return { blockContent, pendingLinks };
